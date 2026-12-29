@@ -25,14 +25,37 @@ struct Room: Codable, Identifiable, Equatable {
     var name: String
     var mascot = Kind.tomato
     var closed = false
+    var color = 0   // index into the 16 swatches
 
-    init(id: Int, name: String, mascot: Kind = .tomato, closed: Bool = false) { self.id = id; self.name = name; self.mascot = mascot; self.closed = closed }
+    /// Swatches in the order new rooms take them, so neighbours are easy to tell apart.
+    static let colorOrder = [10, 15, 8, 13, 4, 11, 5, 2, 9, 14, 1, 0, 6, 3, 12, 7]
+    init(id: Int, name: String, mascot: Kind = .tomato, closed: Bool = false, color: Int? = nil) {
+        self.id = id; self.name = name; self.mascot = mascot; self.closed = closed
+        self.color = color ?? Room.colorOrder[abs(id) % 16]
+    }
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
         mascot = (try? c.decode(Kind.self, forKey: .mascot)) ?? .tomato
         closed = (try? c.decode(Bool.self, forKey: .closed)) ?? false
+        let saved = (try? c.decode(Int.self, forKey: .color)) ?? -1
+        color = (0..<16).contains(saved) ? saved : Room.colorOrder[abs(id) % 16]
     }
+}
+
+/// Something the user wants, at a price they set.
+struct ShopItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name = ""
+    var price = 4
+    var once = false   // leaves the shelf after it's bought
+}
+struct Purchase: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var item: UUID
+    var name: String
+    var price: Int
+    var date: Date
 }
 
 struct Settings: Codable, Equatable {
@@ -95,12 +118,24 @@ struct TimerState: Codable, Equatable {
 }
 
 struct SaveFile: Codable {
-    var version = 2
+    static let current = 3
+    var version = SaveFile.current
     var sessions: [Session] = []
     var settings = Settings()
     var timer = TimerState()
     var draftNote = ""
     var draftDoodle: String? = nil
+    var shop: [ShopItem] = []
+    var purchases: [Purchase] = []
+}
+extension SaveFile {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        self.init(version: try c.decode(Int.self, forKey: .version), sessions: try c.decode([Session].self, forKey: .sessions),
+                  settings: try c.decode(Settings.self, forKey: .settings), timer: try c.decode(TimerState.self, forKey: .timer),
+                  draftNote: try c.decodeIfPresent(String.self, forKey: .draftNote) ?? "", draftDoodle: try c.decodeIfPresent(String.self, forKey: .draftDoodle),
+                  shop: try c.decodeIfPresent([ShopItem].self, forKey: .shop) ?? [], purchases: try c.decodeIfPresent([Purchase].self, forKey: .purchases) ?? [])
+    }
 }
 
 enum Event: Equatable {
@@ -109,6 +144,7 @@ enum Event: Equatable {
     case tooShort, discarded
     case breakReady(long: Bool), breakStarted, breakDone, breakSkipped
     case goalReached
+    case coins(Int)
 }
 
 // MARK: Text helpers
@@ -172,12 +208,22 @@ enum Fmt {
     @Published var now = Date()
 }
 
+/// The note being typed. Kept apart from Store so a keystroke redraws one field, not the window.
+@MainActor final class Draft: ObservableObject {
+    @Published var note = "" { didSet { if note != oldValue { changed() } } }
+    var changed: () -> Void = {}
+}
+
 @MainActor final class Store: ObservableObject {
-    @Published private(set) var sessions: [Session] = []
-    @Published var settings = Settings() { didSet { if settings != oldValue { save() } } }
+    static let coinSeconds = 1500
+    @Published private(set) var sessions: [Session] = [] { didSet { index() } }
+    @Published private(set) var shop: [ShopItem] = []
+    @Published private(set) var purchases: [Purchase] = []
+    @Published var settings = Settings() { didSet { if settings != oldValue { saveSoon() } } }
     @Published private(set) var timer = TimerState()
-    @Published var draftNote = "" { didSet { if draftNote != oldValue { save() } } }
-    var draftDoodle: String? { didSet { if draftDoodle != oldValue { save() } } }
+    let draft = Draft()
+    var draftNote: String { get { draft.note } set { draft.note = newValue } }
+    var draftDoodle: String? { didSet { if draftDoodle != oldValue { saveSoon() } } }
     @Published private(set) var lastDeleted: Session?
     @Published private(set) var saveError: String?
 
@@ -185,6 +231,12 @@ enum Fmt {
     let now: () -> Date
     private let file: URL
     private var loading = true
+    private var pending: DispatchWorkItem?
+    private(set) var writes = 0
+    // Totals are looked up constantly while drawing, so they're kept ready.
+    private var byDay: [Date: [Int: Int]] = [:]
+    private(set) var allTime = 0
+    private var coinsSeen = 0
     private var cal: Calendar { Calendar.current }
 
     init(directory: URL, now: @escaping () -> Date = Date.init, defaultName: String? = nil) {
@@ -196,9 +248,9 @@ enum Fmt {
             do {
                 let f = try JSONDecoder().decode(SaveFile.self, from: data)
                 sessions = f.sessions; settings = f.settings; timer = f.timer
-                draftNote = f.draftNote; draftDoodle = f.draftDoodle
-                if f.version < 2 { upgraded = true // keep the original beside the upgraded log
-                    try? FileManager.default.copyItem(at: file, to: directory.appendingPathComponent("log-before-v2.json"))
+                draft.note = f.draftNote; draftDoodle = f.draftDoodle; shop = f.shop; purchases = f.purchases
+                if f.version < SaveFile.current { upgraded = true // keep the original beside the upgraded log
+                    try? FileManager.default.copyItem(at: file, to: directory.appendingPathComponent("log-before-v\(SaveFile.current).json"))
                 }
                 // Every session must have a room to show up in.
                 for id in Set(sessions.map(\.room) + [timer.room]).subtracting(settings.rooms.map(\.id)).sorted() {
@@ -212,15 +264,28 @@ enum Fmt {
                 saveError = "Couldn't read the old log. Kept a copy."
             }
         } else if let n = defaultName, !n.isEmpty { settings.name = n }
+        draft.changed = { [weak self] in self?.saveSoon() }
+        index(); coinsSeen = earned
         loading = false
         if upgraded { save() }
     }
 
+    /// For things that change many times a second, like typing: one write once they settle.
+    func saveSoon() {
+        guard !loading else { return }
+        pending?.cancel()
+        let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.save() } }
+        pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+    }
+    /// Call before the app quits or goes quiet.
+    func flush() { if pending != nil { save() } }
+
     func save() {
         guard !loading else { return }
+        pending?.cancel(); pending = nil; writes += 1
         do {
             let f = SaveFile(sessions: sessions, settings: settings, timer: timer,
-                             draftNote: draftNote, draftDoodle: draftDoodle)
+                             draftNote: draftNote, draftDoodle: draftDoodle, shop: shop, purchases: purchases)
             try JSONEncoder().encode(f).write(to: file, options: .atomic)
             if saveError != nil { saveError = nil }
         } catch { saveError = "Couldn't save. Is the disk full?" }
@@ -231,9 +296,14 @@ enum Fmt {
     var openRooms: [Room] { settings.rooms.filter { !$0.closed } }
     var closedRooms: [Room] { settings.rooms.filter(\.closed) }
     func room(_ id: Int) -> Room { settings.rooms.first { $0.id == id } ?? Room(id: id, name: "Room \(id + 1)") }
-    @discardableResult func addRoom(name: String, mascot: Kind) -> Int {
+    @discardableResult func addRoom(name: String, mascot: Kind, color: Int? = nil) -> Int {
         let id = (settings.rooms.map(\.id) + sessions.map(\.room) + [lastDeleted?.room ?? 0]).max()! + 1
-        settings.rooms.append(Room(id: id, name: name, mascot: mascot)); return id
+        settings.rooms.append(Room(id: id, name: name, mascot: mascot, color: color ?? nextColor)); return id
+    }
+    /// The first swatch no open room is using.
+    var nextColor: Int {
+        let used = Set(openRooms.map(\.color))
+        return Room.colorOrder.first { !used.contains($0) } ?? Room.colorOrder[settings.rooms.count % 16]
     }
     func updateRoom(_ r: Room) { if let i = settings.rooms.firstIndex(where: { $0.id == r.id }) { settings.rooms[i] = r } }
     func canClose(_ id: Int) -> Bool { openRooms.count > 1 && !(timer.phase != .idle && timer.room == id) }
@@ -246,7 +316,8 @@ enum Fmt {
 
     // Log
 
-    func upsert(_ s: Session) {
+    func upsert(_ s: Session) { put(s); checkCoins() }
+    private func put(_ s: Session) {
         let before = total(on: now())
         if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
         sessions.sort { $0.end < $1.end }
@@ -256,7 +327,7 @@ enum Fmt {
     }
     func delete(_ id: UUID) {
         guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
-        lastDeleted = sessions.remove(at: i); save()
+        lastDeleted = sessions.remove(at: i); save(); checkCoins()
     }
     func undoDelete() { if let s = lastDeleted { lastDeleted = nil; upsert(s) } }
     func forgetDeleted() { lastDeleted = nil }
@@ -268,25 +339,63 @@ enum Fmt {
 
     // Totals (a session counts toward the day it started)
 
+    /// Also called when the day or time zone changes.
+    func index() {
+        byDay = [:]; allTime = 0
+        for s in sessions { byDay[cal.startOfDay(for: s.start), default: [:]][s.room, default: 0] += s.seconds; allTime += s.seconds }
+    }
+    func rooms(on day: Date) -> [Int: Int] { byDay[cal.startOfDay(for: day)] ?? [:] }
     func total(on day: Date, room: Int? = nil) -> Int {
-        sessions.reduce(0) { a, s in
-            (room == nil || s.room == room) && cal.isDate(s.start, inSameDayAs: day) ? a + s.seconds : a }
+        let d = rooms(on: day)
+        return room.map { d[$0] ?? 0 } ?? d.values.reduce(0, +)
     }
     func week(ending d: Date) -> [Date] {
         let s = cal.date(byAdding: .day, value: -6, to: cal.startOfDay(for: d))!
         return (0..<7).map { cal.date(byAdding: .day, value: $0, to: s)! }
     }
     func total(from a: Date, days: Int, room: Int? = nil) -> Int {
-        let b = cal.date(byAdding: .day, value: days, to: a)!
-        return sessions.reduce(0) { (room == nil || $1.room == room) && $1.start >= a && $1.start < b ? $0 + $1.seconds : $0 }
+        (0..<days).reduce(0) { $0 + total(on: cal.date(byAdding: .day, value: $1, to: a)!, room: room) }
     }
     var streak: Int {
-        let days = Set(sessions.map { cal.startOfDay(for: $0.start) })
+        let days = byDay
         var d = cal.startOfDay(for: now()), n = 0
-        if !days.contains(d) { d = cal.date(byAdding: .day, value: -1, to: d)! }
-        while days.contains(d) { n += 1; d = cal.date(byAdding: .day, value: -1, to: d)! }
+        if days[d] == nil { d = cal.date(byAdding: .day, value: -1, to: d)! }
+        while days[d] != nil { n += 1; d = cal.date(byAdding: .day, value: -1, to: d)! }
         return n
     }
+
+    // Coins: one for every 25 minutes worked, worked out from the log so the two can't disagree.
+    // Leftover minutes carry over, and the session in progress counts as it goes.
+
+    var workedSeconds: Int {
+        guard timer.phase == .focus else { return allTime }
+        let e = timer.elapsed(now())
+        return allTime + Int(timer.mode == .pomo ? min(e, timer.target) : e)
+    }
+    var earned: Int { workedSeconds / Store.coinSeconds }
+    var coins: Int { earned - purchases.reduce(0) { $0 + $1.price } }
+    var toNextCoin: Int { Store.coinSeconds - workedSeconds % Store.coinSeconds }
+    private func checkCoins() {
+        let e = earned, before = coinsSeen
+        coinsSeen = e
+        if e > before { onEvent(.coins(e - before)) }
+    }
+
+    // Shop
+
+    func bought(_ i: ShopItem) -> Bool { purchases.contains { $0.item == i.id } }
+    var shelf: [ShopItem] { shop.filter { !($0.once && bought($0)) } }
+    func saveItem(_ i: ShopItem) {
+        var i = i; i.price = min(9999, max(1, i.price))
+        if let k = shop.firstIndex(where: { $0.id == i.id }) { shop[k] = i } else { shop.append(i) }
+        save()
+    }
+    func removeItem(_ id: UUID) { shop.removeAll { $0.id == id }; save() }
+    @discardableResult func buy(_ id: UUID) -> Bool {
+        guard let i = shelf.first(where: { $0.id == id }), coins >= i.price else { return false }
+        purchases.append(Purchase(item: i.id, name: i.name, price: i.price, date: now())); save(); return true
+    }
+    func refund(_ id: UUID) { purchases.removeAll { $0.id == id }; save() }
 
     // Timer
 
@@ -320,12 +429,12 @@ enum Fmt {
     func finish() {
         guard timer.phase == .focus else { return }
         let secs = Int(timer.elapsed(now()))
-        guard secs >= 60 else { reset(); onEvent(.tooShort); return }
+        guard secs >= 60 else { reset(); onEvent(.tooShort); checkCoins(); return }
         if timer.mode == .pomo, Double(secs) >= timer.target { tick(); return }
         log(seconds: secs, completed: false)
-        reset()
+        reset(); checkCoins()
     }
-    func discard() { guard timer.phase == .focus else { return }; reset(); onEvent(.discarded) }
+    func discard() { guard timer.phase == .focus else { return }; reset(); onEvent(.discarded); checkCoins() }
 
     func startBreak(at t: Date? = nil) {
         guard timer.phase == .breakReady else { return }
@@ -338,7 +447,8 @@ enum Fmt {
         reset(); onEvent(.breakSkipped)
     }
 
-    func tick() {
+    func tick() { advance(); checkCoins() }
+    private func advance() {
         guard timer.active, !timer.countsUp, timer.elapsed(now()) >= timer.target else { return }
         let ended = timer.plannedEnd() ?? now()
         if timer.phase == .focus {
@@ -349,7 +459,7 @@ enum Fmt {
             timer.target = Double((long ? settings.longMin : settings.shortMin) * 60)
             timer.startedAt = nil; timer.resumedAt = nil; timer.accumulated = 0
             save()
-            if settings.autoBreak { startBreak(at: ended); tick() } else { onEvent(.breakReady(long: long)) }
+            if settings.autoBreak { startBreak(at: ended); advance() } else { onEvent(.breakReady(long: long)) }
         } else {
             reset(); onEvent(.breakDone)
         }
@@ -360,7 +470,7 @@ enum Fmt {
                         note: draftNote.trimmingCharacters(in: .whitespacesAndNewlines), doodle: draftDoodle)
         draftNote = ""; draftDoodle = nil
         onEvent(.logged(s.id, completed: completed))
-        upsert(s)
+        put(s)
     }
     private func reset() {
         timer.phase = .idle; timer.startedAt = nil; timer.resumedAt = nil; timer.accumulated = 0

@@ -64,23 +64,26 @@ struct Mascot: View {
 struct Stage: View {
     let mode: StageMode
     let hero: Kind
+    var px: CGFloat = 3   // size of one sprite pixel
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     @Environment(\.accessibilityReduceMotion) private var still
+    static func height(_ m: StageMode, _ px: CGFloat) -> CGFloat { ((m == .dance ? 164 : 92) * px / 3).rounded() }
     var body: some View {
-        StageHost(mode: mode, hero: hero, began: con.stageBegan, moving: store.settings.dance && !still) { con.play(.boing) }
-            .frame(width: 640, height: mode == .dance ? 164 : 92)
+        StageHost(mode: mode, hero: hero, began: con.stageBegan, moving: store.settings.dance && !still, px: px) { con.play(.boing) }
+            .frame(maxWidth: .infinity).frame(height: Stage.height(mode, px))
             .accessibilityElement().accessibilityLabel(mode == .dance ? "The fruits are dancing" : mode == .nap ? "The fruits are napping" : "The fruits are hanging out")
     }
 }
 
 /// A plain AppKit view, because animating inside SwiftUI re-evaluates the whole window every frame.
 private struct StageHost: NSViewRepresentable {
-    let mode: StageMode, hero: Kind, began: Date, moving: Bool, onPoke: () -> Void
+    let mode: StageMode, hero: Kind, began: Date, moving: Bool, px: CGFloat, onPoke: () -> Void
     func makeNSView(context: Context) -> StageView { StageView() }
     func updateNSView(_ v: StageView, context: Context) {
         v.onPoke = onPoke
-        guard v.mode != mode || v.hero != hero || v.began != began || v.moving != moving || v.clock == nil else { return }
+        if v.zoom != px / 3 { v.zoom = px / 3; v.needsDisplay = true }
+        guard v.mode != mode || v.hero != hero || v.began != began || v.moving != moving || !v.started else { return }
         v.mode = mode; v.hero = hero; v.began = began; v.moving = moving; v.restart()
     }
     static func dismantleNSView(_ v: StageView, coordinator: ()) { v.clock?.invalidate() }
@@ -89,7 +92,10 @@ private struct StageHost: NSViewRepresentable {
 final class StageView: NSView {
     var mode = StageMode.idle, hero = Kind.tomato, began = Date(), moving = true
     var onPoke: () -> Void = {}
+    var zoom: CGFloat = 1
     fileprivate(set) var clock: Timer?
+    fileprivate var started = false
+    private var seen: NSObjectProtocol?
     private var poked: [Kind: Date] = [:]
 
     override var isFlipped: Bool { true }
@@ -97,27 +103,36 @@ final class StageView: NSView {
     override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; layerContentsRedrawPolicy = .onSetNeedsDisplay }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func restart() {
-        clock?.invalidate(); needsDisplay = true
-        let t = Timer(timeInterval: mode == .dance ? 1 / 20 : 1 / 8, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.moving, let w = self.window, w.occlusionState.contains(.visible) else { return }
-                self.needsDisplay = true
-            }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let o = seen { NotificationCenter.default.removeObserver(o); seen = nil }
+        guard let w = window else { clock?.invalidate(); clock = nil; return }
+        seen = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.restart() }
         }
+        restart()
+    }
+    /// The timer only exists while there's movement and someone to see it.
+    func restart() {
+        started = true; needsDisplay = true
+        clock?.invalidate(); clock = nil
+        guard moving, let w = window, w.occlusionState.contains(.visible) else { return }
+        let saver = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let t = Timer(timeInterval: mode == .dance ? (saver ? 1 / 10 : 1 / 20) : 1 / 6, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.needsDisplay = true } }
         t.tolerance = 0.01; RunLoop.main.add(t, forMode: .common); clock = t
     }
+    private var wide: Double { bounds.width / zoom }
     override func setFrameSize(_ n: NSSize) { super.setFrameSize(n); needsDisplay = true }
     override func mouseDown(with e: NSEvent) {
-        let x = convert(e.locationInWindow, from: nil).x
+        let x = convert(e.locationInWindow, from: nil).x / zoom
         guard moving, let a = current(Date()).actors.min(by: { abs($0.x - x) < abs($1.x - x) }), abs(a.x - x) < 36 else { return }
         poked[a.kind] = Date(); onPoke()
     }
 
     private func current(_ now: Date) -> StageFrame {
         // When still, show a settled pose rather than the run-on.
-        guard moving else { return Dance.frame(mode == .nap ? .nap : .idle, t: mode == .nap ? 5 : 2, hero: hero, width: bounds.width) }
-        var f = Dance.frame(mode, t: max(0, now.timeIntervalSince(began)), hero: hero, width: bounds.width)
+        guard moving else { return Dance.frame(mode == .nap ? .nap : .idle, t: mode == .nap ? 5 : 2, hero: hero, width: wide) }
+        var f = Dance.frame(mode, t: max(0, now.timeIntervalSince(began)), hero: hero, width: wide)
         for i in f.actors.indices {
             guard let p = poked[f.actors[i].kind] else { continue }
             let v = now.timeIntervalSince(p) / 0.7
@@ -137,14 +152,15 @@ final class StageView: NSView {
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         c.interpolationQuality = .none; c.setShouldAntialias(false)
-        let now = Date(), f = current(now), h = bounds.height
+        let now = Date(), f = current(now), h = bounds.height / zoom
+        c.scaleBy(x: zoom, y: zoom)
         // Checkered floor; while dancing the tiles take turns glowing, changing once a second.
         let lit = mode == .dance, beat = lit && moving ? Int(max(0, now.timeIntervalSince(began))) : 0
-        for r in 0..<2 { for k in 0..<20 {
+        for r in 0..<2 { for k in 0..<Int((wide / 32).rounded(.up)) {
             c.setFillColor(lit && (k + r + beat) % 2 == 0 ? Self.tiles[(k * 3 + r + beat) % 5] : Self.dull[(k + r) % 2])
             c.fill(CGRect(x: CGFloat(k) * 32, y: h - 24 + CGFloat(r) * 12, width: 32, height: 12))
         } }
-        c.setFillColor(Self.ink); c.fill(CGRect(x: 0, y: h - 26, width: bounds.width, height: 2))
+        c.setFillColor(Self.ink); c.fill(CGRect(x: 0, y: h - 26, width: wide, height: 2))
         let ground = h - 10
         c.setFillColor(Self.shade)
         for a in f.actors { let w = max(12, 38 - a.y * 0.25); c.fill(CGRect(x: ((a.x - w / 2) / 2).rounded() * 2, y: ground - 2, width: w, height: 4)) }
@@ -232,5 +248,15 @@ struct PixelScroll<Content: View>: View {
     func arrow(_ s: String, _ what: String, _ d: Double) -> some View {
         Button { withAnimation(.easeOut(duration: 0.18)) { pos.scrollTo(y: min(max(0, m.all - m.seen), max(0, m.y + d * m.seen * 0.7))) } } label: { Text(s).frame(width: 26) }
             .buttonStyle(TouchButton(height: 28, pad: 0)).accessibilityLabel(what)
+    }
+}
+
+/// Fills the space it's given and scrolls when there isn't enough.
+struct Page<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        GeometryReader { g in
+            PixelScroll { content.frame(maxWidth: 760).frame(maxWidth: .infinity, minHeight: g.size.height) }
+        }
     }
 }

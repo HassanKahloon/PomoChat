@@ -28,26 +28,31 @@ enum Dance {
         (.mushroom, [.swap, .bounce, .totem]),
         (nil, [.leapfrog, .ball, .twirl]),
     ]
-    static let count = 7, mid = 3, gap = 84.0, sceneLen = 8.0, walk = 1.2
+    static let gap = 84.0, sceneLen = 8.0, walk = 1.2
+
+    /// How many fit: always odd, so the hero has the middle.
+    static func crowd(width: Double) -> Int { let n = Int((width - 20) / gap); return min(11, max(3, n % 2 == 0 ? n - 1 : n)) }
 
     static func smooth(_ v: Double) -> Double { let t = min(1, max(0, v)); return t * t * (3 - 2 * t) }
     static func line(_ v: Double) -> Double { min(1, max(0, v)) }
     static func bump(_ v: Double) -> Double { v <= 0 || v >= 1 ? 0 : sin(.pi * v) }   // one arc
 
     /// Hero in the middle, the act's star beside them, the rest taking turns.
-    static func cast(_ n: Int, hero: Kind, star: Kind?) -> [Kind] {
+    static func cast(_ n: Int, count: Int, hero: Kind, star: Kind?) -> [Kind] {
         let pool = Kind.allCases.filter { $0 != hero && $0 != star }
         var c = (0..<count).map { pool[(n * 5 + $0) % pool.count] }
+        let mid = count / 2
         c[mid] = hero
         if let star, star != hero { c[mid - 1] = star }
         return c
     }
 
     static func frame(_ mode: StageMode, t: Double, hero: Kind, width: Double) -> StageFrame {
+        let count = crowd(width: width), mid = count / 2
         let inner = mode == .dance ? sceneLen * 3 : 40, len = inner + walk * 2
         let n = Int(max(0, t) / len), at = max(0, t) - Double(n) * len
         let act = acts[n % acts.count]
-        let kinds = cast(n, hero: hero, star: mode == .dance ? act.star : nil)
+        let kinds = cast(n, count: count, hero: hero, star: mode == .dance ? act.star : nil)
         let home = (0..<count).map { width / 2 + Double($0 - mid) * gap }
         var f = StageFrame(actors: kinds.enumerated().map { Actor(kind: $1, x: home[$0]) })
         let beat = t * 2, odd = Int(beat) % 2 == 0
@@ -57,7 +62,7 @@ enum Dance {
             for i in 0..<count {
                 if i != mid {
                     let left = i < mid
-                    f.actors[i].x += (left ? -1 : 1) * out * 3.7 * gap
+                    f.actors[i].x += (left ? -1 : 1) * out * (Double(mid) + 0.8) * gap * max(1, width / (Double(count + 1) * gap))
                     f.actors[i].flip = (at < walk) != left
                 }
                 f.actors[i].y = abs(sin(.pi * (beat + Double(i) / 3))) * 6
@@ -79,6 +84,7 @@ enum Dance {
     private static func blink(_ u: Double, _ i: Int) -> Bool { (u + Double(i) * 1.37).truncatingRemainder(dividingBy: 4.3) < 0.18 }
 
     static func idle(_ f: inout StageFrame, u: Double, seed: Int) {
+        let count = f.actors.count
         let turn = Int(u / 4), v = u - Double(turn) * 4, who = (turn * 3 + seed) % count, pal = who == count - 1 ? who - 1 : who + 1
         for i in 0..<count {
             f.actors[i].sy = 1 + 0.025 * sin(u * 2.2 + Double(i)); if blink(u, i) { f.actors[i].mood = .blink }
@@ -99,13 +105,13 @@ enum Dance {
     }
 
     static func nap(_ f: inout StageFrame, u: Double) {
-        let e = smooth(u / 1.5) * smooth((40 - u) / 1.5)
+        let e = smooth(u / 1.5) * smooth((40 - u) / 1.5), count = f.actors.count, mid = count / 2
         for i in 0..<count {
             f.actors[i].step = 3; f.actors[i].mood = e > 0.5 ? .asleep : .blink
             f.actors[i].sy = 1 + 0.045 * sin(u * 1.5 + Double(i / 2))
             if i != mid { // pairs flop against each other
-                let pairLeft = i == 0 || i == 2 || i == 5
-                if i < 2 || i > 4 { f.actors[i].x += (pairLeft ? 1 : -1) * 14 * e; f.actors[i].rot = (pairLeft ? 1 : -1) * 0.2 * e }
+                let pairLeft = i == 0 || i == count - 2
+                if count > 3, i < 2 || i > count - 3 { f.actors[i].x += (pairLeft ? 1 : -1) * 14 * e; f.actors[i].rot = (pairLeft ? 1 : -1) * 0.2 * e }
             }
             let z = (u / 3 + Double(i) * 0.37).truncatingRemainder(dividingBy: 1)
             if i % 2 == 1, e > 0.9 { f.props.append(Prop(look: .zed, x: f.actors[i].x + 20 + z * 10, y: 46 + z * 26, alpha: 1 - z)) }
@@ -114,6 +120,7 @@ enum Dance {
 
     static func scene(_ s: Scene, _ f: inout StageFrame, u: Double, beat: Double, home: [Double], width: Double, star: Int) {
         let e = smooth(u / 0.7) * smooth((sceneLen - u) / 0.7)   // 0 at both ends
+        let count = f.actors.count, mid = count / 2, last = count - 1
         // Everyone grooves unless the scene says otherwise.
         for i in 0..<count {
             let left = (Int(beat) + i) % 2 == 0
@@ -148,14 +155,15 @@ enum Dance {
             }
         case .highFive:
             let c = (u / 2).truncatingRemainder(dividingBy: 1), p = bump(c)
-            for (a, b) in [(0, 1), (2, 3), (4, 5)] {
+            for a in stride(from: 0, to: last, by: 2) {
+                let b = a + 1
                 for (i, d) in [(a, 1.0), (b, -1.0)] {
                     f.actors[i].x += d * 13 * p; f.actors[i].y = p * 24; f.actors[i].rot = d * 0.1 * p
                     f.actors[i].armL = d < 0 && p > 0.4 ? 1 : -1; f.actors[i].armR = d > 0 && p > 0.4 ? 1 : -1
                 }
                 if p > 0.8 { f.props.append(Prop(look: .star, x: (home[a] + home[b]) / 2, y: 74, alpha: (p - 0.8) * 5)) }
             }
-            f.actors[6].flip = Int(u * 4) % 2 == 0; hands(6, 1)
+            f.actors[last].flip = Int(u * 4) % 2 == 0; hands(last, 1)
         case .conga: // one full lap: off the right side, back on from the left
             let lap = width + 140
             for i in 0..<count {
@@ -191,7 +199,7 @@ enum Dance {
             }
         case .swap: // sides trade places, one half leaping over the other
             for i in 0..<count where i != mid {
-                let late = Double(mid - abs(i - mid)) * 0.75   // one pair at a time, outside first
+                let late = Double(mid - abs(i - mid)) / Double(max(1, mid - 1)) * 1.5   // one pair at a time, outside first
                 let go = smooth((u - 0.4 - late) / 1.7) - smooth((u - 4.2 - late) / 1.7)
                 f.actors[i].x += (home[count - 1 - i] - home[i]) * go
                 let air = bump(go); if i < mid { f.actors[i].y = max(f.actors[i].y * (1 - air), air * 66) }
@@ -223,18 +231,18 @@ enum Dance {
                 f.actors[i].x += (home[mid] - home[i]) * on + wob * side * on; f.actors[i].y = f.actors[i].y * (1 - on) + h * on
                 if on > 0 { f.actors[i].rot = wob * 0.015; hands(i, on > 0.9 ? 0 : 1); f.actors[i].step = on > 0.9 ? 3 : 0 }
             }
-            for i in [0, 1, 5, 6] { f.actors[i].flip = i > mid; hands(i, Int(u * 5) % 2 == 0 ? 1 : 0); if up(2.4, 5.6) > 0.5 { f.actors[i].mood = .wow } }
+            for i in 0..<count where abs(i - mid) > 1 { f.actors[i].flip = i > mid; hands(i, Int(u * 5) % 2 == 0 ? 1 : 0); if up(2.4, 5.6) > 0.5 { f.actors[i].mood = .wow } }
         case .leapfrog: // end dancer hurdles the whole line, there and back
             let v = u < 4 ? line((u - 0.4) / 3.2) : 1 - line((u - 4.4) / 3.2)
-            let x = home[0] + (home[6] - home[0]) * v
+            let x = home[0] + (home[last] - home[0]) * v
             for i in 1..<count {
                 let d = abs(x - home[i]) / 40, duck = max(0, 1 - d) * e
                 f.actors[i].sy = 1 - 0.3 * duck; if duck > 0.1 { f.actors[i].y = 0; f.actors[i].rot = 0; hands(i, -1); f.actors[i].mood = .wow }
             }
-            f.actors[0].x = x; f.actors[0].y = 60 * min(1, min(v, 1 - v) * 12) * (0.75 + 0.25 * abs(cos(.pi * v * 6)))
+            f.actors[0].x = x; f.actors[0].y = 60 * min(1, min(v, 1 - v) * 2 * Double(last)) * (0.75 + 0.25 * abs(cos(.pi * v * Double(last))))
             f.actors[0].rot = 0; f.actors[0].flip = u > 4; hands(0, 1); f.actors[0].step = 0
         case .ball:
-            let order = [0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0], q = min(11.999, max(0, (u - 0.4) / 7.2 * 12)), k = Int(q), z = q - Double(k)
+            let order = Array(0..<count) + (0..<last).reversed(), hops = Double(2 * last), q = min(hops - 0.001, max(0, (u - 0.4) / 7.2 * hops)), k = Int(q), z = q - Double(k)
             let a = order[k], b = order[k + 1]
             for i in 0..<count {
                 f.actors[i].flip = home[i] > home[a] + (home[b] - home[a]) * z

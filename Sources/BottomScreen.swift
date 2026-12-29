@@ -11,8 +11,10 @@ struct BottomScreen: View {
             case .form: FormPage()
             case .settings: SettingsPage()
             case .editRoom: EditRoomPage()
+            case .shop: ShopPage()
+            case .editItem: EditItemPage()
             }
-        }.font(.pixel()).foregroundStyle(Pal.ink).frame(width: 640, height: 340).clipped()
+        }.font(.pixel()).foregroundStyle(Pal.ink).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
     }
 }
 
@@ -36,7 +38,7 @@ struct LobbyPage: View {
             }
             PixelScroll {
                 VStack(spacing: 10) {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible())], spacing: 10) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 10)], spacing: 10) {
                         ForEach(store.openRooms) { RoomCard(room: $0) }
                         Button { con.newRoom() } label: {
                             HStack { Text("+ New room"); Spacer(); Mascot(kind: .mushroom); Mascot(kind: .leaf); Mascot(kind: .pill) }
@@ -46,7 +48,7 @@ struct LobbyPage: View {
                         Text("Closed rooms").foregroundStyle(Pal.soft).frame(maxWidth: .infinity, alignment: .leading)
                         ForEach(store.closedRooms) { r in
                             HStack(spacing: 10) {
-                                Mascot(kind: r.mascot, mood: .asleep, px: 1); Text(con.roomName(r.id)).lineLimit(1); Spacer()
+                                Mascot(kind: r.mascot, mood: .asleep, px: 1).padding(3).box(Pal.accent(r.color), steps: 1); Text(con.roomName(r.id)).lineLimit(1); Spacer()
                                 Button("Reopen") { con.play(.enter); store.reopenRoom(r.id) }.buttonStyle(TouchButton(height: 28))
                             }
                         }
@@ -67,14 +69,17 @@ struct RoomCard: View {
         ZStack(alignment: .trailing) {
             Button { con.enter(room.id) } label: {
                 HStack(spacing: 10) {
-                    Mascot(kind: room.mascot, mood: hover || live ? .happy : .awake)
+                    Mascot(kind: room.mascot, mood: hover || live ? .happy : .awake).frame(width: 44, height: 42).box(Pal.accent(room.color).opacity(1), steps: 1)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(con.roomName(room.id)).lineLimit(1)
-                        Text(live ? "♪ Live now" : t == 0 ? "Empty today" : "\(Fmt.dur(t)) today").foregroundStyle(live ? Pal.warn : Pal.soft)
+                        ViewThatFits(in: .horizontal) {
+                            Text(live ? "♪ Live now" : t == 0 ? "Empty today" : "\(Fmt.dur(t)) today").lineLimit(1)
+                            Text(live ? "♪ Live" : t == 0 ? "Empty" : Fmt.dur(t)).lineLimit(1)
+                        }.foregroundStyle(live ? Pal.warn : Pal.soft)
                     }
                     Spacer(minLength: 56)
                 }
-            }.buttonStyle(TouchButton(fill: hover ? Color(0xFFF6CF) : Pal.paper, height: 56, pad: 10, stretch: true))
+            }.buttonStyle(TouchButton(fill: hover ? Color(0xFFF6CF) : Pal.paper, height: 56, pad: 6, stretch: true))
             Button("Edit") { con.editRoom(room.id) }.buttonStyle(TouchButton(height: 28, pad: 8)).padding(.trailing, 10)
                 .accessibilityLabel("Edit \(con.roomName(room.id))")
         }.onHover { hover = $0 }
@@ -85,41 +90,144 @@ struct EditRoomPage: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     var body: some View {
-        let new = con.draftRoom.id < 0, c = store.settings.color, blank = con.draftRoom.name.trimmingCharacters(in: .whitespaces).isEmpty
+        let new = con.draftRoom.id < 0, c = con.draftRoom.color, blank = con.draftRoom.name.trimmingCharacters(in: .whitespaces).isEmpty
         VStack(spacing: 0) {
-            Header(title: new ? "New room" : "Edit room") { Text(con.draftRoom.mascot.label) }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack { Text("Name").frame(width: 60, alignment: .leading); Field(text: $con.draftRoom.name, hint: "What kind of work is this?", limit: 16, ready: new, submit: con.saveRoom) }
-                Text("Who runs this room?")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
-                    ForEach(Kind.allCases, id: \.self) { k in
-                        let on = con.draftRoom.mascot == k
-                        Button { con.play(.boing); con.draftRoom.mascot = k } label: { Mascot(kind: k, mood: on ? .happy : .awake) }
-                            .buttonStyle(TouchButton(fill: on ? Pal.accent(c) : Pal.paper, height: 54, pad: 0, stretch: true))
-                            .help(k.label).accessibilityLabel(k.label).accessibilityAddTraits(on ? .isSelected : [])
+            Header(title: new ? "New room" : "Edit room") { Text("\(con.draftRoom.mascot.label), \(Pal.swatchNames[c].lowercased())").lineLimit(1) }
+            Page {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack { Text("Name").frame(width: 60, alignment: .leading); Field(text: $con.draftRoom.name, hint: "What kind of work is this?", limit: 16, ready: new, submit: con.saveRoom) }
+                    Text("Color")
+                    SwatchGrid(picked: c, height: 24) { con.play(.tap); con.draftRoom.color = $0 }
+                    Text("Who runs this room?")
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 6) {
+                        ForEach(Kind.allCases, id: \.self) { k in
+                            let on = con.draftRoom.mascot == k
+                            Button { con.play(.boing); con.draftRoom.mascot = k } label: { Mascot(kind: k, mood: on ? .happy : .awake) }
+                                .buttonStyle(TouchButton(fill: on ? Pal.accent(c) : Pal.paper, height: 38, pad: 0, stretch: true))
+                                .help(k.label).accessibilityLabel(k.label).accessibilityAddTraits(on ? .isSelected : [])
+                        }
                     }
-                }
-                if !new {
-                    Text(!store.canClose(con.draftRoom.id) ? "You can't close your only room or one with a timer going."
-                         : "Closing hides the room. Its logged time stays.").foregroundStyle(Pal.soft).lineLimit(1)
-                }
-            }.padding(12)
-            Spacer(minLength: 0)
+                    if !new, !store.canClose(con.draftRoom.id) {
+                        Text("You can't close your only room or one with a timer going.").foregroundStyle(Pal.soft).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }.padding(.horizontal, 12).padding(.top, 8)
+            }
             HStack(spacing: 8) {
                 Button("Back") { con.back() }.buttonStyle(TouchButton(height: 38))
-                if !new { Button("Close room") { con.closeRoom() }.disabled(!store.canClose(con.draftRoom.id)).buttonStyle(TouchButton(text: Pal.warn, height: 38)) }
+                if !new { Button("Close room") { con.closeRoom() }.disabled(!store.canClose(con.draftRoom.id)).buttonStyle(TouchButton(text: Pal.warn, height: 38)).help("Hides the room. Its logged time stays.") }
                 Button(new ? "Create room" : "Save changes") { con.saveRoom() }.disabled(blank)
                     .buttonStyle(TouchButton(fill: Pal.accent(c), text: Pal.onAccent(c), height: 38, stretch: true))
-            }.padding(.horizontal, 12).padding(.bottom, 10)
+            }.frame(maxWidth: 736).padding(.horizontal, 12).padding(.vertical, 8)
         }
     }
+}
+
+struct ShopPage: View {
+    @EnvironmentObject var con: Console
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var clock: Clock   // coins can land while you browse
+    var body: some View {
+        VStack(spacing: 0) {
+            Header(title: "Your shop") {
+                Button("+ New") { con.editItem(nil) }.buttonStyle(TouchButton(fill: Color(0xFFDC5E), height: 26, pad: 8)).accessibilityLabel("New item")
+            }
+            Page {
+                VStack(spacing: 8) {
+                    if store.shelf.isEmpty {
+                        VStack(spacing: 12) {
+                            Text("List something you'd like to work for,\nand how many coins it costs.").multilineTextAlignment(.center)
+                            Button("+ Add your first item") { con.editItem(nil) }.buttonStyle(TouchButton(fill: Color(0xFFF6CF), height: 40))
+                        }.padding(.vertical, 40)
+                    }
+                    ForEach(store.shelf) { ItemRow(item: $0) }
+                    if !store.purchases.isEmpty {
+                        Text("Bought").foregroundStyle(Pal.soft).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        ForEach(store.purchases.reversed().prefix(50)) { p in
+                            HStack(spacing: 8) {
+                                Text(p.name).lineLimit(1); Spacer(minLength: 4)
+                                Text(Fmt.day(p.date)).foregroundStyle(Pal.soft).fixedSize()
+                                HStack(spacing: 4) { Coin(); Text("\(p.price)") }.fixedSize()
+                                Button("Return") { con.play(.back); store.refund(p.id) }.buttonStyle(TouchButton(height: 28, pad: 8)).help("Give it back and get your coins back")
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }.padding(12)
+            }
+        }
+    }
+}
+
+struct ItemRow: View {
+    let item: ShopItem
+    @EnvironmentObject var con: Console
+    @EnvironmentObject var store: Store
+    var body: some View {
+        let have = max(0, store.coins), can = have >= item.price
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.name).lineLimit(1)
+                GeometryReader { g in // how close you are
+                    ZStack(alignment: .leading) {
+                        Rectangle().fill(Pal.stripe)
+                        Rectangle().fill(Color(0xFFD23F)).frame(width: g.size.width * min(1, CGFloat(have) / CGFloat(item.price)))
+                    }
+                }.frame(height: 8)
+            }
+            HStack(spacing: 6) { Coin(); Text("\(item.price)") }.fixedSize().accessibilityElement().accessibilityLabel("\(item.price) coins")
+            Button("Edit") { con.editItem(item) }.buttonStyle(TouchButton(height: 32, pad: 8)).accessibilityLabel("Edit \(item.name)")
+            Button(can ? "Buy" : "\(item.price - have) to go") { con.buy(item) }.disabled(!can)
+                .buttonStyle(TouchButton(fill: can ? Color(0xFFDC5E) : Pal.paper, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(item.price - have) more coins for \(item.name)")
+        }.padding(.horizontal, 12).frame(height: 56).box(Pal.paper)
+    }
+}
+
+struct EditItemPage: View {
+    @EnvironmentObject var con: Console
+    @EnvironmentObject var store: Store
+    @State private var price = ""
+    var body: some View {
+        let new = !store.shop.contains { $0.id == con.draftItem.id }, n = Int(price.trimmingCharacters(in: .whitespaces)).flatMap { (1...9999).contains($0) ? $0 : nil }
+        let ok = n != nil && !con.draftItem.name.trimmingCharacters(in: .whitespaces).isEmpty
+        VStack(spacing: 0) {
+            Header(title: new ? "New item" : "Edit item") { EmptyView() }
+            Page {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack { Text("Item").frame(width: 60, alignment: .leading); Field(text: $con.draftItem.name, hint: "Boba, a new game, a day off", limit: 30, ready: new, submit: save) }
+                    HStack(spacing: 8) {
+                        Text("Price").frame(width: 60, alignment: .leading)
+                        Button("-") { step(-1) }.disabled((n ?? 1) <= 1).accessibilityLabel("One coin less")
+                        Field(text: $price, hint: "4", limit: 4, submit: save).frame(width: 84)
+                        Button("+") { step(1) }.accessibilityLabel("One coin more")
+                        Coin()
+                        Text(n.map { "\(Fmt.dur($0 * 1500)) of work" } ?? "Type a number from 1 to 9999").foregroundStyle(n == nil ? Pal.warn : Pal.soft).lineLimit(1)
+                    }.buttonStyle(TouchButton())
+                    HStack(spacing: 8) {
+                        Button(con.draftItem.once ? "Can buy again" : "✓ Can buy again") { con.play(.tap); con.draftItem.once = false }
+                        Button(con.draftItem.once ? "✓ Just once" : "Just once") { con.play(.tap); con.draftItem.once = true }
+                    }.buttonStyle(TouchButton(height: 36, stretch: true))
+                    Spacer(minLength: 0)
+                }.padding(12)
+            }
+            HStack(spacing: 8) {
+                Button("Back") { con.back() }.buttonStyle(TouchButton(height: 38))
+                if !new { Button("Remove") { store.removeItem(con.draftItem.id); con.back() }.buttonStyle(TouchButton(text: Pal.warn, height: 38)) }
+                Button(new ? "Put in shop" : "Save changes") { save() }.disabled(!ok).buttonStyle(TouchButton(fill: Color(0xFFDC5E), height: 38, stretch: true))
+            }.frame(maxWidth: 736).padding(.horizontal, 12).padding(.vertical, 8)
+        }
+        .onAppear { price = "\(con.draftItem.price)" }
+        .onChange(of: price) { _, v in if let v = Int(v), (1...9999).contains(v) { con.draftItem.price = v } }
+    }
+    func step(_ d: Int) { con.play(.tap); price = "\(min(9999, max(1, con.draftItem.price + d)))" }
+    func save() { guard let v = Int(price.trimmingCharacters(in: .whitespaces)), (1...9999).contains(v) else { con.play(.nope); return }; con.saveItem() }
 }
 
 struct RoomPage: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     var body: some View {
-        let t = store.timer, c = store.settings.color
+        let t = store.timer, c = con.color(con.room)
         let elsewhere = t.phase == .focus && t.room != con.room
         VStack(spacing: 0) {
             Header(title: con.roomName(con.room)) {
@@ -137,21 +245,27 @@ struct RoomPage: View {
                     }
                 }.frame(maxHeight: .infinity)
             } else {
-                TimerFace().frame(height: 140)
-                HStack(alignment: .top, spacing: 10) {
-                    Paper()
+                Page {
                     VStack(spacing: 8) {
-                        Button(primary) { con.timerButton() }.buttonStyle(TouchButton(fill: Pal.accent(c), text: Pal.onAccent(c), height: t.active ? 44 : 64, pad: 4, stretch: true))
-                        if t.phase == .focus {
-                            Button("Finish") { store.finish() }.buttonStyle(TouchButton(height: 38, pad: 4, stretch: true)).help("Stop here and log the time so far")
-                            if !t.running { Button("Discard") { store.discard() }.buttonStyle(TouchButton(text: Pal.warn, height: 38, pad: 4, stretch: true)) }
-                        }
-                        if t.phase == .breakReady || t.phase == .rest { Button("Skip break") { store.skipBreak() }.buttonStyle(TouchButton(height: 38, pad: 4, stretch: true)) }
-                    }.frame(maxWidth: .infinity)
-                }.padding(.horizontal, 10)
-                Spacer(minLength: 0)
+                        Spacer(minLength: 0)
+                        TimerFace().frame(minHeight: 116)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 10) { Paper(); VStack(spacing: 8) { buttons(t, c, tall: true) }.frame(minWidth: 140, maxWidth: .infinity) }
+                            VStack(spacing: 10) { Paper(); HStack(spacing: 8) { buttons(t, c, tall: false) } }
+                        }.padding(.horizontal, 4)
+                        Spacer(minLength: 0)
+                    }.padding(.vertical, 8)
+                }
             }
         }
+    }
+    @ViewBuilder func buttons(_ t: TimerState, _ c: Int, tall: Bool) -> some View {
+        Button(primary) { con.timerButton() }.buttonStyle(TouchButton(fill: Pal.accent(c), text: Pal.onAccent(c), height: !tall ? 38 : t.active ? 44 : 64, pad: 4, stretch: true))
+        if t.phase == .focus {
+            Button("Finish") { store.finish() }.buttonStyle(TouchButton(height: 38, pad: 4, stretch: true)).help("Stop here and log the time so far")
+            if !t.running { Button("Discard") { store.discard() }.buttonStyle(TouchButton(text: Pal.warn, height: 38, pad: 4, stretch: true)) }
+        }
+        if t.phase == .breakReady || t.phase == .rest { Button("Skip break") { store.skipBreak() }.buttonStyle(TouchButton(height: 38, pad: 4, stretch: true)) }
     }
     var primary: String {
         let t = store.timer
@@ -174,13 +288,16 @@ struct TimerFace: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var clock: Clock
     var body: some View {
+        ViewThatFits(in: .horizontal) { face(5, 10, 20); face(4, 8, 8) }
+    }
+    func face(_ px: CGFloat, _ cell: CGFloat, _ edge: CGFloat) -> some View {
         let t = store.timer, s = store.settings
         let gone = t.elapsed(Date())
         let shown = t.countsUp ? Int(gone) : t.active || t.phase == .breakReady ? max(0, Int((t.target - gone).rounded(.up)))
             : t.mode == .stopwatch ? 0 : s.focusMin * 60
         let part = t.countsUp ? gone.truncatingRemainder(dividingBy: 1500) / 1500 : t.active ? gone / max(1, t.target) : 0
-        HStack(spacing: 14) {
-            Mascot(kind: store.room(con.room).mascot, mood: mood, px: 5)
+        return HStack(spacing: 14) {
+            Mascot(kind: store.room(con.room).mascot, mood: mood, px: px)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 12) {
                     Text(Fmt.clock(shown)).font(.pixel(shown >= 3600 ? 6 : 8)).fixedSize().accessibilityLabel("Timer \(Fmt.dur(shown))")
@@ -191,14 +308,18 @@ struct TimerFace: View {
                 }.buttonStyle(TouchButton(height: 30, pad: 10)).fixedSize().frame(height: 62)
                 HStack(spacing: 2) {
                     ForEach(0..<25, id: \.self) { i in
-                        Rectangle().fill(Double(i) < part * 25 ? Pal.accent(s.color) : Pal.stripe).frame(width: 10, height: 10)
+                        Rectangle().fill(Double(i) < part * 25 ? Pal.accent(con.color(con.room)) : Pal.stripe).frame(width: cell, height: 10)
                             .overlay(Rectangle().stroke(Pal.soft.opacity(0.4), lineWidth: 0.5))
                     }
                 }.accessibilityHidden(true)
             }
             Spacer(minLength: 0)
-            Text(status).multilineTextAlignment(.trailing).foregroundStyle(Pal.soft)
-        }.padding(.horizontal, 20)
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(status).multilineTextAlignment(.trailing).fixedSize().foregroundStyle(Pal.soft)
+                HStack(spacing: 5) { Coin(); Text("in \(Int((Double(store.toNextCoin) / 60).rounded(.up)))m") }.fixedSize()
+                    .help("Work left until your next coin").accessibilityElement().accessibilityLabel("Next coin in \(store.toNextCoin / 60 + 1) minutes")
+            }
+        }.padding(.horizontal, edge)
     }
     func step(_ d: Int) { con.play(.tap); store.settings.focusMin = min(180, max(5, (store.settings.focusMin + d) / 5 * 5)) }
     var mood: Mood {
@@ -228,8 +349,9 @@ struct Paper: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     @EnvironmentObject var pad: Pad
+    @EnvironmentObject var draft: Draft
     var body: some View {
-        let c = store.settings.color
+        let c = con.color(con.room)
         HStack(spacing: 6) {
             VStack(spacing: 4) {
                 tool("Pen", .pen); tool("Rainbow pen", .rainbow); tool("Eraser", .eraser)
@@ -241,7 +363,7 @@ struct Paper: View {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     Text(store.settings.name).lineLimit(1).frame(maxWidth: 130).fixedSize().foregroundStyle(Pal.onAccent(c)).padding(.horizontal, 8).frame(height: 26).background(Pal.accent(c))
-                    TextField("What are you working on?", text: $store.draftNote).textFieldStyle(.plain)
+                    TextField("What are you working on?", text: $draft.note).textFieldStyle(.plain)
                 }.frame(height: 26)
                 ZStack {
                     Canvas { g, s in
@@ -294,10 +416,10 @@ struct FormPage: View {
     @State private var picking = false
     @State private var roomsOpen = false
     var body: some View {
-        let c = store.settings.color, f = con.form, problem = f.problem(now: Date())
+        let c = con.color(con.form.room), f = con.form, problem = f.problem(now: Date())
         VStack(spacing: 0) {
             Header(title: f.editing == nil ? "Log past work" : "Edit session") { Text(con.roomName(f.room)).lineLimit(1) }
-            VStack(spacing: 8) {
+            Page { VStack(spacing: 8) {
                 line("Room") {
                     Button { con.play(.tap); roomsOpen = true } label: {
                         HStack(spacing: 8) { Mascot(kind: store.room(f.room).mascot, px: 1); Text(con.roomName(f.room)).lineLimit(1); Text("▼") }
@@ -307,7 +429,7 @@ struct FormPage: View {
                                 VStack(spacing: 6) {
                                     ForEach(store.settings.rooms.filter { !$0.closed || $0.id == f.room }) { r in
                                         Button { con.play(.tap); con.form.room = r.id; roomsOpen = false } label: {
-                                            HStack(spacing: 8) { Mascot(kind: r.mascot, px: 1); Text(con.roomName(r.id)).lineLimit(1); Spacer(minLength: 0) }
+                                            HStack(spacing: 8) { Mascot(kind: r.mascot, px: 1).padding(1).box(Pal.accent(r.color), steps: 1); Text(con.roomName(r.id)).lineLimit(1); Spacer(minLength: 0) }
                                         }.buttonStyle(TouchButton(fill: r.id == f.room ? Color(0xFFF6CF) : Pal.paper, pad: 8, stretch: true))
                                     }
                                 }.padding(.bottom, 2)
@@ -337,18 +459,18 @@ struct FormPage: View {
                     Field(text: $con.form.dur, hint: "45m", submit: con.sendForm).frame(width: 100)
                     Button("+") { dur(5) }.accessibilityLabel("Five minutes more")
                     Spacer()
-                    ForEach(["25m", "50m", "1h", "1h 30m", "2h"], id: \.self) { d in Button(d) { con.play(.tap); con.form.dur = d }.buttonStyle(TouchButton(pad: 8)) }
+                    ViewThatFits(in: .horizontal) { quick(["25m", "50m", "1h", "1h 30m", "2h"]); quick(["25m", "50m", "1h"]); quick(["25m", "1h"]) }
                 }
                 line("Note") { Field(text: $con.form.note, hint: "What did you do?", submit: con.sendForm) }
                 Text(problem ?? summary).foregroundStyle(problem == nil ? Pal.soft : Pal.warn).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
-            }.buttonStyle(TouchButton()).padding(.horizontal, 12).padding(.top, 10)
-            Spacer(minLength: 0)
+                Spacer(minLength: 0)
+            }.buttonStyle(TouchButton()).padding(.horizontal, 12).padding(.top, 10) }
             HStack(spacing: 8) {
                 Button("Back") { con.back() }.buttonStyle(TouchButton(height: 38))
                 if let e = f.editing { Button("Delete") { con.erase(e.id) }.buttonStyle(TouchButton(text: Pal.warn, height: 38)) }
                 Button(f.editing == nil ? "Add to log" : "Save changes") { con.sendForm() }.disabled(problem != nil)
                     .buttonStyle(TouchButton(fill: Pal.accent(c), text: Pal.onAccent(c), height: 38, stretch: true))
-            }.padding(.horizontal, 12).padding(.bottom, 10)
+            }.frame(maxWidth: 736).padding(.horizontal, 12).padding(.vertical, 8)
         }
     }
     var summary: String {
@@ -359,6 +481,9 @@ struct FormPage: View {
     }
     func line<V: View>(_ label: String, @ViewBuilder _ v: () -> V) -> some View {
         HStack(spacing: 8) { Text(label).frame(width: 78, alignment: .leading); v() }.frame(height: 34)
+    }
+    func quick(_ v: [String]) -> some View {
+        HStack(spacing: 8) { ForEach(v, id: \.self) { d in Button(d) { con.play(.tap); con.form.dur = d }.buttonStyle(TouchButton(pad: 8)).fixedSize() } }
     }
     func move(_ d: Int) {
         con.play(.tap)
@@ -387,22 +512,16 @@ struct SettingsPage: View {
                     }
                 }
             }
-            Group { if tab == 0 { you } else { timer } }.padding(12)
-            Spacer(minLength: 0)
-            Button("Done") { con.back() }.buttonStyle(TouchButton(height: 36, stretch: true)).padding([.horizontal, .bottom], 12)
+            Page { VStack { if tab == 0 { you } else { timer }; Spacer(minLength: 0) }.padding(12) }
+            Button("Done") { con.back() }.buttonStyle(TouchButton(height: 36, stretch: true)).frame(maxWidth: 736).padding(.horizontal, 12).padding(.vertical, 8)
         }
     }
     var you: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack { Text("Name").frame(width: 78, alignment: .leading); Field(text: $store.settings.name, hint: "Your name", limit: 12) }
-            Text("Your color")
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
-                ForEach(0..<16, id: \.self) { i in
-                    Button { con.play(.tap); store.settings.color = i } label: {
-                        Text(store.settings.color == i ? "✓" : " ").foregroundStyle(Pal.onAccent(i)).frame(maxWidth: .infinity).frame(height: 38).box(Pal.accent(i))
-                    }.buttonStyle(.plain).accessibilityLabel(Pal.swatchNames[i]).help(Pal.swatchNames[i])
-                }
-            }
+            Text("App color")
+            SwatchGrid(picked: store.settings.color, height: 34) { con.play(.tap); store.settings.color = $0 }
+            Text("Rooms have their own colors. Change them with Edit.").foregroundStyle(Pal.soft).lineLimit(1)
             HStack(spacing: 8) {
                 Button(store.settings.dance ? "✓ Dancing" : "Dancing off") { con.play(.tap); store.settings.dance.toggle() }
                 Button(store.settings.sound ? "✓ Sound" : "Sound off") { store.settings.sound.toggle(); con.play(.tap) }

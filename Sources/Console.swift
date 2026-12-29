@@ -1,7 +1,8 @@
 import SwiftUI
 import UserNotifications
+import Combine
 
-enum Screen { case lobby, room, form, settings, editRoom }
+enum Screen { case lobby, room, form, settings, editRoom, shop, editItem }
 
 struct Notice: Identifiable, Equatable {
     let id = UUID(); let date: Date; let room: Int?; let text: String; let who: Kind?
@@ -38,7 +39,9 @@ struct WorkForm {
 
 /// Ties buttons, timer events, sounds and the two screens together.
 @MainActor final class Console: ObservableObject {
-    let store: Store, clock = Clock(), pad = Pad()
+    let store: Store, pad = Pad()
+    let clock = Clock()       // drives the window; stands still while nobody can see it
+    let menuClock = Clock()   // drives the menu bar countdown
     private let beeper = Beeper()
     @Published var screen = Screen.lobby
     @Published var room = 0
@@ -50,6 +53,10 @@ struct WorkForm {
     @Published var draftRoom = Room(id: -1, name: "")   // id -1 while it's new
     @Published var party: Date?
     @Published var weekOffset = 0
+    @Published var draftItem = ShopItem()
+    private(set) var visible = true
+    private var awake = true
+    private var watching: Set<AnyCancellable> = []
     private var formReturn = Screen.lobby
     private var heartbeat: Timer?
     private var activity: NSObjectProtocol?
@@ -61,17 +68,61 @@ struct WorkForm {
         if store.timer.active || store.timer.phase == .breakReady { room = store.timer.room; screen = .room }
         else { room = store.openRooms.first?.id ?? 0 }
         store.onEvent = { [weak self] in self?.handle($0) }
-        heartbeat = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
-        RunLoop.main.add(heartbeat!, forMode: .common)
+        watchPower()
+        store.$timer.removeDuplicates().sink { [weak self] _ in DispatchQueue.main.async { self?.beat() } }.store(in: &watching)
         beat()
     }
+
+    // Power. Instead of polling, sleep until the next moment something visible changes.
+
+    private func watchPower() {
+        func on(_ n: Notification.Name, _ c: NotificationCenter = .default, _ go: @escaping (Console) -> Void) {
+            c.publisher(for: n).sink { [weak self] _ in DispatchQueue.main.async { if let self { go(self) } } }.store(in: &watching)
+        }
+        // macOS says when a window is covered, minimised, hidden, on another Space or on a dark screen.
+        for n in [NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification] { on(n) { $0.checkVisible() } }
+        let ws = NSWorkspace.shared.notificationCenter
+        on(NSWorkspace.screensDidSleepNotification, ws) { $0.awake = false; $0.checkVisible(); $0.schedule() }
+        on(NSWorkspace.screensDidWakeNotification, ws) { $0.awake = true; $0.checkVisible(); $0.beat() }
+        on(NSWorkspace.didWakeNotification, ws) { $0.beat() }
+        on(.NSProcessInfoPowerStateDidChange) { $0.beat() }
+        for n in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] { on(n) { $0.store.index(); $0.store.objectWillChange.send(); $0.clock.now = Date() } }
+        on(NSApplication.willTerminateNotification) { $0.store.flush() }
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.store.flush() } }
+    }
+    private func checkVisible() {
+        let v = awake && NSApp.windows.contains { $0.styleMask.contains(.titled) && $0.isVisible && $0.occlusionState.contains(.visible) }
+        guard v != visible else { return }
+        visible = v
+        if !v { store.flush(); Doodle.dropCache() }
+        beat()
+    }
+    /// In Low Power Mode with the window hidden, the menu bar counts in minutes.
+    var coarse: Bool { !visible && ProcessInfo.processInfo.isLowPowerModeEnabled }
+
     private func beat() {
         store.tick()
         let n = Date()
-        if Int(n.timeIntervalSince1970) != Int(clock.now.timeIntervalSince1970) { clock.now = n }
-        if store.timer.running, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Timer running")
-        } else if !store.timer.running, let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+        if visible { clock.now = n }
+        if awake, store.timer.active { menuClock.now = n }
+        schedule()
+    }
+    private func schedule() {
+        heartbeat?.invalidate(); heartbeat = nil
+        let t = store.timer
+        guard t.running else {
+            if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+            return   // nothing is moving, so no wake-ups at all
+        }
+        if activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Timer running") }
+        let e = t.elapsed(Date())
+        var wait = Double.infinity
+        if awake { let unit = coarse ? 60.0 : 1; wait = unit - e.truncatingRemainder(dividingBy: unit) }
+        if !t.countsUp { wait = min(wait, t.target - e) }
+        if t.phase == .focus { wait = min(wait, Double(store.toNextCoin)) }
+        let h = Timer(timeInterval: max(0.02, wait + 0.01), repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
+        h.tolerance = coarse || !awake ? 0.5 : 0.04
+        RunLoop.main.add(h, forMode: .common); heartbeat = h
     }
 
     func play(_ t: Beeper.Tune) { if store.settings.sound { beeper.play(t) } }
@@ -88,12 +139,18 @@ struct WorkForm {
     }
     var hero: Kind { store.room(store.timer.phase == .idle ? room : store.timer.room).mascot }
 
+    func color(_ id: Int) -> Int { store.room(id).color }
+    /// The app wears the color of the room you're in.
+    var themeColor: Int {
+        switch screen { case .room: color(room); case .form: color(form.room); case .editRoom: draftRoom.color; default: store.settings.color }
+    }
+
     // Chat log
 
-    func say(_ text: String, room: Int?, who: Kind? = nil) {
+    func say(_ text: String, room: Int?, who: Kind? = nil, scroll: Bool = true) {
         let n = Notice(date: Date(), room: room, text: text, who: who)
         notices.append(n); if notices.count > 60 { notices.removeFirst() }
-        scrollTo = n.id.uuidString
+        if scroll { scrollTo = n.id.uuidString }
     }
     func entries(room: Int) -> [Entry] {
         let c = Calendar.current
@@ -137,6 +194,10 @@ struct WorkForm {
             play(.ding); say("Break's over. Ready for another?", room: r, who: friend)
             notify("Break's over", "Ready for another round in \(roomName(r))?")
         case .breakSkipped: play(.tap)
+        case .coins(let n):
+            let busy = store.timer.phase == .breakReady || store.timer.phase == .rest   // let the finish jingle play out
+            say(n == 1 ? "You earned a coin! That's \(store.coins)." : "You earned \(n) coins! That's \(store.coins).", room: nil, who: hero, scroll: screen == .room)
+            Task { if busy { try? await Task.sleep(for: .seconds(1.2)) }; play(.coin) }
         case .goalReached:
             party = Date()
             DispatchQueue.main.async { self.play(.goal); self.say("Daily goal reached! You did \(Fmt.dur(self.store.total(on: Date()))) today.", room: nil, who: friend) }
@@ -164,14 +225,14 @@ struct WorkForm {
     func newRoom() {
         play(.tap)
         let used = Set(store.openRooms.map(\.mascot))
-        draftRoom = Room(id: -1, name: "", mascot: Kind.allCases.first { !used.contains($0) } ?? Kind.allCases.randomElement()!)
+        draftRoom = Room(id: -1, name: "", mascot: Kind.allCases.first { !used.contains($0) } ?? Kind.allCases.randomElement()!, color: store.nextColor)
         screen = .editRoom
     }
     func editRoom(_ id: Int) { play(.tap); draftRoom = store.room(id); screen = .editRoom }
     func saveRoom() {
         draftRoom.name = draftRoom.name.trimmingCharacters(in: .whitespaces)
         guard !draftRoom.name.isEmpty else { play(.nope); return }
-        if draftRoom.id < 0 { enter(store.addRoom(name: draftRoom.name, mascot: draftRoom.mascot)) }
+        if draftRoom.id < 0 { enter(store.addRoom(name: draftRoom.name, mascot: draftRoom.mascot, color: draftRoom.color)) }
         else { store.updateRoom(draftRoom); room = draftRoom.id; play(.send); screen = .lobby }
     }
     func closeRoom() {
@@ -223,7 +284,22 @@ struct WorkForm {
         case .focus, .rest: t.running ? store.pause() : store.resume()
         }
     }
-    func back() { play(.back); screen = screen == .form ? formReturn : .lobby }
+    func back() { play(.back); screen = screen == .form ? formReturn : screen == .editItem ? .shop : .lobby }
+
+    // Shop
+
+    func openShop() { play(.tap); showStats = false; screen = .shop }
+    func editItem(_ i: ShopItem?) { play(.tap); draftItem = i ?? ShopItem(); screen = .editItem }
+    func saveItem() {
+        draftItem.name = draftItem.name.trimmingCharacters(in: .whitespaces)
+        guard !draftItem.name.isEmpty else { play(.nope); return }
+        store.saveItem(draftItem); play(.send); screen = .shop
+    }
+    func buy(_ i: ShopItem) {
+        guard store.buy(i.id) else { play(.nope); return }
+        play(.buy); party = Date()
+        say("\(store.settings.name) bought \(i.name). Enjoy!", room: nil, who: hero, scroll: false)
+    }
     func toggleStats() { play(.tap); showStats.toggle(); weekOffset = 0 }
     func moveWeek(_ d: Int) { play(.tap); weekOffset = min(0, weekOffset + d) }
 }

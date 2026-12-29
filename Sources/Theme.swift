@@ -80,6 +80,35 @@ struct TouchButton: ButtonStyle {
     }
 }
 
+struct Coin: View {
+    var px: CGFloat = 2
+    private static let art = ["..kkkk..", ".kyyyyk.", "kywyyyYk", "kywyyyYk", "kyyyyyYk", "kyyyyYYk", ".kYYYYk.", "..kkkk.."]
+    var body: some View {
+        Canvas { c, _ in
+            for (y, r) in Self.art.enumerated() { for (x, ch) in r.enumerated() where ch != "." {
+                let col = ch == "k" ? Pal.ink : ch == "y" ? Color(0xFFD23F) : ch == "Y" ? Color(0xE5A01E) : Color(0xFFF6CF)
+                c.fill(Path(CGRect(x: CGFloat(x) * px, y: CGFloat(y) * px, width: px, height: px)), with: .color(col))
+            } }
+        }.frame(width: 8 * px, height: 8 * px).accessibilityHidden(true)
+    }
+}
+
+/// The 16 colors, as two rows of buttons.
+struct SwatchGrid: View {
+    let picked: Int
+    var height: CGFloat = 38
+    let pick: (Int) -> Void
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 8), spacing: 8) {
+            ForEach(0..<16, id: \.self) { i in
+                Button { pick(i) } label: {
+                    Text(picked == i ? "✓" : " ").foregroundStyle(Pal.onAccent(i)).frame(maxWidth: .infinity).frame(height: height).box(Pal.accent(i)).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(Pal.swatchNames[i]).help(Pal.swatchNames[i]).accessibilityAddTraits(picked == i ? .isSelected : [])
+            }
+        }
+    }
+}
+
 // MARK: Doodles
 
 enum Doodle {
@@ -121,6 +150,7 @@ enum Doodle {
                        provider: p, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
     @MainActor private static var cache: [String: CGImage] = [:]
+    @MainActor static func dropCache() { cache.removeAll() }
     @MainActor static func cached(_ s: String) -> CGImage? {
         if let i = cache[s] { return i }
         if cache.count > 200 { cache.removeAll() }
@@ -160,10 +190,11 @@ enum Doodle {
 // MARK: Sound. Little square-wave jingles, synthesised so there are no audio files.
 
 @MainActor final class Beeper {
-    enum Tune { case tap, enter, back, start, pause, send, ding, goal, nope, boing }
+    enum Tune { case tap, enter, back, start, pause, send, ding, goal, nope, boing, coin, buy }
     private let engine = AVAudioEngine(), node = AVAudioPlayerNode()
     private let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
     private var ready = false
+    private var rest: Task<Void, Never>?
 
     private func notes(_ t: Tune) -> [(Double, Double)] {
         switch t {
@@ -175,6 +206,8 @@ enum Doodle {
         case .send: [(988, 0.05), (1319, 0.05), (1760, 0.1)]
         case .ding: [(784, 0.12), (784, 0.06), (1047, 0.12), (1319, 0.12), (1568, 0.12), (1319, 0.1), (1568, 0.35)]
         case .goal: [(523, 0.1), (659, 0.1), (784, 0.1), (1047, 0.2), (784, 0.1), (1047, 0.1), (1319, 0.1), (1568, 0.45)]
+        case .coin: [(1175, 0.06), (1568, 0.06), (2093, 0.22)]
+        case .buy: [(659, 0.06), (880, 0.06), (1109, 0.06), (1319, 0.06), (1760, 0.2)]
         case .boing: [(392, 0.03), (523, 0.03), (698, 0.03), (932, 0.05)]
         case .nope: [(196, 0.09), (0, 0.03), (165, 0.15)]
         }
@@ -196,5 +229,8 @@ enum Doodle {
             }
         }
         node.scheduleBuffer(b, at: nil, options: .interrupts); node.play()
+        // A running audio engine costs power even when silent, so switch it off after each tune.
+        rest?.cancel()
+        rest = Task { try? await Task.sleep(for: .seconds(Double(total) / rate + 0.4)); if !Task.isCancelled { engine.stop() } }
     }
 }
