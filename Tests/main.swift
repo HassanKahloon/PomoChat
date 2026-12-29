@@ -69,7 +69,7 @@ import Foundation
         let m = tmp(); try! FileManager.default.createDirectory(at: m, withIntermediateDirectories: true)
         try! Data(#"{"version":2,"sessions":[],"settings":{"rooms":\#(json)},"timer":{"phase":"idle","mode":"pomo","room":0,"target":0,"accumulated":0,"round":0},"draftNote":""}"#.utf8).write(to: m.appendingPathComponent("log.json"))
         let x = Store(directory: m, now: { t })
-        check(ok ? x.saveError == nil && x.settings.rooms.count == 1 && x.room(0).name == "A" : x.saveError != nil, "rooms \(json)")
+        check(ok ? x.saveError == nil && x.settings.rooms.count == 1 && x.room(0).name == "A" : x.loadNote != nil, "rooms \(json)")
         if !ok { check(try! FileManager.default.contentsOfDirectory(atPath: m.path).contains { $0.hasPrefix("log-unreadable") }, "damaged file kept") }
     }
     // colors

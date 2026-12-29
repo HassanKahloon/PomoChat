@@ -107,11 +107,11 @@ struct NavBar: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     var body: some View {
-        ViewThatFits(in: .horizontal) { bar("Log past work", 10); bar("Log past work", 6); bar("Log", 6) }
+        ViewThatFits(in: .horizontal) { bar("Log past work", 10); bar("Log past work", 6); bar("Log", 6); bar("Log", 3) }
             .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 46).background(Pal.ink)
     }
     func bar(_ log: String, _ pad: CGFloat) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: pad < 6 ? 3 : 6) {
             item("Rooms", pad, on: !con.showStats && (con.screen == .lobby || con.screen == .editRoom)) { con.lobby() }
             item(log, pad, on: !con.showStats && con.screen == .form) { con.openForm() }
             item("Stats", pad, on: con.showStats) { con.toggleStats() }

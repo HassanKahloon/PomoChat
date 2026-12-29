@@ -28,7 +28,12 @@ struct TopScreen: View {
                     Button("Undo") { store.undoDelete(); con.play(.send) }.buttonStyle(TouchButton(height: 28))
                 }.foregroundStyle(.white).padding(.horizontal, 12).frame(height: 44).background(Pal.notice)
             } else if let e = store.saveError {
-                Text(e).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 36).background(Pal.warn)
+                Text(e).multilineTextAlignment(.center).foregroundStyle(.white).padding(6).frame(maxWidth: .infinity, minHeight: 36).background(Pal.warn)
+            } else if let e = store.loadNote {
+                HStack {
+                    Text(e).fixedSize(horizontal: false, vertical: true); Spacer()
+                    Button("OK") { store.dismissNote() }.buttonStyle(TouchButton(height: 28))
+                }.foregroundStyle(.white).padding(.horizontal, 12).frame(minHeight: 44).background(Pal.warn)
             }
             if let p = con.party { Confetti(began: p).id(p) }
         }
@@ -164,9 +169,9 @@ struct MessageRow: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     Text(store.settings.name).lineLimit(1).foregroundStyle(Pal.onAccent(c)).padding(.horizontal, 10).frame(height: 26).background(Pal.accent(c))
-                    Text(Fmt.dur(s.seconds))
-                    Spacer()
-                    Text(hover ? "Edit" : "\(Fmt.time(s.start)) – \(Fmt.time(s.end))").foregroundStyle(Pal.soft).padding(.trailing, 10)
+                    Text(Fmt.dur(s.seconds)).fixedSize()
+                    Spacer(minLength: 0)
+                    Text(hover ? "Edit" : "\(Fmt.time(s.start)) – \(Fmt.time(s.end))").fixedSize().foregroundStyle(Pal.soft).padding(.trailing, 10)
                 }
                 if !s.note.isEmpty { Text(s.note).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.vertical, 6) }
                 if let d = s.doodle, let img = Doodle.cached(d) {

@@ -12,7 +12,7 @@ struct BottomScreen: View {
             case .settings: SettingsPage()
             case .editRoom: EditRoomPage()
             case .shop: ShopPage()
-            case .editItem: EditItemPage()
+            case .editItem: EditItemPage().id(con.draftItem.id)
             }
         }.font(.pixel()).foregroundStyle(Pal.ink).frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
     }
@@ -41,7 +41,10 @@ struct LobbyPage: View {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 10)], spacing: 10) {
                         ForEach(store.openRooms) { RoomCard(room: $0) }
                         Button { con.newRoom() } label: {
-                            HStack { Text("+ New room"); Spacer(); Mascot(kind: .mushroom); Mascot(kind: .leaf); Mascot(kind: .pill) }
+                            ViewThatFits(in: .horizontal) {
+                                HStack { Text("+ New room").fixedSize(); Spacer(); Mascot(kind: .mushroom); Mascot(kind: .leaf); Mascot(kind: .pill) }
+                                HStack { Text("+ New room").fixedSize(); Spacer(); Mascot(kind: .mushroom) }
+                            }
                         }.buttonStyle(TouchButton(fill: Color(0xFFF6CF), height: 56, pad: 14, stretch: true))
                     }
                     if !store.closedRooms.isEmpty {
@@ -95,7 +98,7 @@ struct EditRoomPage: View {
             Header(title: new ? "New room" : "Edit room") { Text("\(con.draftRoom.mascot.label), \(Pal.swatchNames[c].lowercased())").lineLimit(1) }
             Page {
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack { Text("Name").frame(width: 60, alignment: .leading); Field(text: $con.draftRoom.name, hint: "What kind of work is this?", limit: 16, ready: new, submit: con.saveRoom) }
+                    HStack { Text("Name").frame(width: 60, alignment: .leading); Field(text: $con.draftRoom.name, hint: "What kind of work is this?", limit: 16, ready: new, label: "Room name", submit: con.saveRoom) }
                     Text("Color")
                     SwatchGrid(picked: c, height: 24) { con.play(.tap); con.draftRoom.color = $0 }
                     Text("Who runs this room?")
@@ -148,7 +151,7 @@ struct ShopPage: View {
                                 Text(p.name).lineLimit(1); Spacer(minLength: 4)
                                 Text(Fmt.day(p.date)).foregroundStyle(Pal.soft).fixedSize()
                                 HStack(spacing: 4) { Coin(); Text("\(p.price)") }.fixedSize()
-                                Button("Return") { con.play(.back); store.refund(p.id) }.buttonStyle(TouchButton(height: 28, pad: 8)).help("Give it back and get your coins back")
+                                Button("Return") { con.play(.back); store.refund(p.id) }.buttonStyle(TouchButton(height: 28, pad: 8)).accessibilityLabel("Return \(p.name)").help("Give it back and get your coins back")
                             }
                         }
                     }
@@ -177,8 +180,8 @@ struct ItemRow: View {
             }
             HStack(spacing: 6) { Coin(); Text("\(item.price)") }.fixedSize().accessibilityElement().accessibilityLabel("\(item.price) coins")
             Button("Edit") { con.editItem(item) }.buttonStyle(TouchButton(height: 32, pad: 8)).accessibilityLabel("Edit \(item.name)")
-            Button(can ? "Buy" : "\(item.price - have) to go") { con.buy(item) }.disabled(!can)
-                .buttonStyle(TouchButton(fill: can ? Color(0xFFDC5E) : Pal.paper, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(item.price - have) more coins for \(item.name)")
+            Button(can ? "Buy" : "\(item.price - store.coins) to go") { con.buy(item) }.disabled(!can)
+                .buttonStyle(TouchButton(fill: can ? Color(0xFFDC5E) : Pal.paper, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(item.price - store.coins) more coins for \(item.name)")
         }.padding(.horizontal, 12).frame(height: 56).box(Pal.paper)
     }
 }
@@ -194,11 +197,11 @@ struct EditItemPage: View {
             Header(title: new ? "New item" : "Edit item") { EmptyView() }
             Page {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack { Text("Item").frame(width: 60, alignment: .leading); Field(text: $con.draftItem.name, hint: "Boba, a new game, a day off", limit: 30, ready: new, submit: save) }
+                    HStack { Text("Item").frame(width: 60, alignment: .leading); Field(text: $con.draftItem.name, hint: "Boba, a new game, a day off", limit: 30, ready: new, label: "Item name", submit: save) }
                     HStack(spacing: 8) {
                         Text("Price").frame(width: 60, alignment: .leading)
                         Button("-") { step(-1) }.disabled((n ?? 1) <= 1).accessibilityLabel("One coin less")
-                        Field(text: $price, hint: "4", limit: 4, submit: save).frame(width: 84)
+                        Field(text: $price, hint: "4", limit: 4, label: "Price in coins", submit: save).frame(width: 84)
                         Button("+") { step(1) }.accessibilityLabel("One coin more")
                         Coin()
                         Text(n.map { "\(Fmt.dur($0 * 1500)) of work" } ?? "Type a number from 1 to 9999").foregroundStyle(n == nil ? Pal.warn : Pal.soft).lineLimit(1)
@@ -220,7 +223,7 @@ struct EditItemPage: View {
         .onChange(of: price) { _, v in if let v = Int(v), (1...9999).contains(v) { con.draftItem.price = v } }
     }
     func step(_ d: Int) { con.play(.tap); price = "\(min(9999, max(1, con.draftItem.price + d)))" }
-    func save() { guard let v = Int(price.trimmingCharacters(in: .whitespaces)), (1...9999).contains(v) else { con.play(.nope); return }; con.saveItem() }
+    func save() { guard let v = Int(price.trimmingCharacters(in: .whitespaces)), (1...9999).contains(v) else { con.play(.nope); return }; con.draftItem.price = v; con.saveItem() }
 }
 
 struct RoomPage: View {
@@ -233,7 +236,7 @@ struct RoomPage: View {
             Header(title: con.roomName(con.room)) {
                 HStack(spacing: 6) {
                     tab("Pomodoro", .pomo); tab("Stopwatch", .stopwatch)
-                }.disabled(t.active)
+                }.disabled(t.phase != .idle)
             }
             if elsewhere {
                 VStack(spacing: 14) {
@@ -245,16 +248,23 @@ struct RoomPage: View {
                     }
                 }.frame(maxHeight: .infinity)
             } else {
-                Page {
-                    VStack(spacing: 8) {
-                        Spacer(minLength: 0)
-                        TimerFace().frame(minHeight: 116)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .top, spacing: 10) { Paper(); VStack(spacing: 8) { buttons(t, c, tall: true) }.frame(minWidth: 140, maxWidth: .infinity) }
-                            VStack(spacing: 10) { Paper(); HStack(spacing: 8) { buttons(t, c, tall: false) } }
-                        }.padding(.horizontal, 4)
-                        Spacer(minLength: 0)
-                    }.padding(.vertical, 8)
+                // With room to spare the buttons sit beside the note. Otherwise they're pinned below, always in reach.
+                GeometryReader { g in
+                    let beside = g.size.width >= 630 && g.size.height >= 290
+                    VStack(spacing: 0) {
+                        Page {
+                            VStack(spacing: 8) {
+                                Spacer(minLength: 0)
+                                TimerFace().frame(minHeight: 116)
+                                HStack(alignment: .top, spacing: 10) {
+                                    Paper()
+                                    if beside { VStack(spacing: 8) { buttons(t, c, tall: true) }.frame(maxWidth: .infinity) }
+                                }.padding(.horizontal, 4)
+                                Spacer(minLength: 0)
+                            }.padding(.vertical, 8)
+                        }
+                        if !beside { HStack(spacing: 8) { buttons(t, c, tall: false) }.frame(maxWidth: 736).padding(.horizontal, 12).padding(.vertical, 8) }
+                    }
                 }
             }
         }
@@ -317,13 +327,13 @@ struct TimerFace: View {
             VStack(alignment: .trailing, spacing: 6) {
                 Text(status).multilineTextAlignment(.trailing).fixedSize().foregroundStyle(Pal.soft)
                 HStack(spacing: 5) { Coin(); Text("in \(Int((Double(store.toNextCoin) / 60).rounded(.up)))m") }.fixedSize()
-                    .help("Work left until your next coin").accessibilityElement().accessibilityLabel("Next coin in \(store.toNextCoin / 60 + 1) minutes")
+                    .help("Work left until your next coin").accessibilityElement().accessibilityLabel("Next coin in \(Int((Double(store.toNextCoin) / 60).rounded(.up))) minutes")
             }
         }.padding(.horizontal, edge)
     }
     func step(_ d: Int) { con.play(.tap); store.settings.focusMin = min(180, max(5, (store.settings.focusMin + d) / 5 * 5)) }
     var mood: Mood {
-        let t = store.timer, blink = Int(clock.now.timeIntervalSince1970) % 5 == 0
+        let t = store.timer, blink = t.running && Int(clock.now.timeIntervalSince1970) % 5 == 0   // the clock stands still otherwise
         switch t.phase {
         case .focus: return t.running ? .focus : (blink ? .blink : .awake)
         case .rest: return .asleep
@@ -400,11 +410,11 @@ struct ToolKey: ButtonStyle {
 
 struct Field: View {
     @Binding var text: String
-    var hint = "", limit = 200, ready = false
+    var hint = "", limit = 200, ready = false, label = ""
     @FocusState private var on: Bool
     var submit: () -> Void = {}
     var body: some View {
-        TextField(hint, text: $text).textFieldStyle(.plain).focused($on).onSubmit(submit).onAppear { if ready { DispatchQueue.main.async { on = true } } }
+        TextField(hint, text: $text).accessibilityLabel(label.isEmpty ? hint : label).textFieldStyle(.plain).focused($on).onSubmit(submit).onAppear { if ready { DispatchQueue.main.async { on = true } } }
             .onChange(of: text) { _, v in if v.count > limit { text = String(v.prefix(limit)) } }
             .padding(.horizontal, 10).frame(height: 32).box(on ? Color(0xFFF6CF) : Pal.paper)
     }
@@ -450,18 +460,18 @@ struct FormPage: View {
                 }
                 line("Started") {
                     Button("-") { start(-5) }.accessibilityLabel("Start five minutes earlier")
-                    Field(text: $con.form.start, hint: "9:30 AM", submit: con.sendForm).frame(width: 130)
+                    Field(text: $con.form.start, hint: "9:30 AM", label: "Started", submit: con.sendForm).frame(width: 130)
                     Button("+") { start(5) }.accessibilityLabel("Start five minutes later")
                     Spacer()
                 }
                 line("Worked") {
                     Button("-") { dur(-5) }.accessibilityLabel("Five minutes less")
-                    Field(text: $con.form.dur, hint: "45m", submit: con.sendForm).frame(width: 100)
+                    Field(text: $con.form.dur, hint: "45m", label: "Worked", submit: con.sendForm).frame(width: 100)
                     Button("+") { dur(5) }.accessibilityLabel("Five minutes more")
                     Spacer()
                     ViewThatFits(in: .horizontal) { quick(["25m", "50m", "1h", "1h 30m", "2h"]); quick(["25m", "50m", "1h"]); quick(["25m", "1h"]) }
                 }
-                line("Note") { Field(text: $con.form.note, hint: "What did you do?", submit: con.sendForm) }
+                line("Note") { Field(text: $con.form.note, hint: "What did you do?", label: "Note", submit: con.sendForm) }
                 Text(problem ?? summary).foregroundStyle(problem == nil ? Pal.soft : Pal.warn).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 2)
                 Spacer(minLength: 0)
             }.buttonStyle(TouchButton()).padding(.horizontal, 12).padding(.top, 10) }
@@ -509,6 +519,7 @@ struct SettingsPage: View {
                     ForEach(Array(["You", "Timer"].enumerated()), id: \.offset) { i, n in
                         Button(n) { con.play(.tap); tab = i }.buttonStyle(.plain).padding(.horizontal, 8).frame(height: 24)
                             .foregroundStyle(tab == i ? Pal.ink : .white).background(PixelBox().fill(tab == i ? Pal.paper : .clear))
+                            .accessibilityAddTraits(tab == i ? .isSelected : [])
                     }
                 }
             }

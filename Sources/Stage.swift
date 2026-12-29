@@ -231,7 +231,7 @@ struct PixelScroll<Content: View>: View {
                         let h = max(28, g.size.height * m.seen / m.all), room = max(1, g.size.height - h)
                         ZStack(alignment: .top) {
                             PixelBox().fill(Pal.soft.opacity(0.3))
-                            Color.clear.frame(width: 26, height: h).box(Pal.paper).offset(y: room * min(1, max(0, m.y / most)))
+                            if g.size.height >= 40 { Color.clear.frame(width: 26, height: h).box(Pal.paper).offset(y: room * min(1, max(0, m.y / most))) }
                         }
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0).onChanged { d in

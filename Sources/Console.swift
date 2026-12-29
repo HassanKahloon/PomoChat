@@ -56,6 +56,7 @@ struct WorkForm {
     @Published var draftItem = ShopItem()
     private(set) var visible = true
     private var awake = true
+    private var lastWall = Date(), lastSteady = ContinuousClock.now
     private var watching: Set<AnyCancellable> = []
     private var formReturn = Screen.lobby
     private var heartbeat: Timer?
@@ -87,7 +88,7 @@ struct WorkForm {
         on(NSWorkspace.didWakeNotification, ws) { $0.beat() }
         on(.NSProcessInfoPowerStateDidChange) { $0.beat() }
         for n in [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange] { on(n) { $0.store.index(); $0.store.objectWillChange.send(); $0.clock.now = Date() } }
-        on(NSApplication.willTerminateNotification) { $0.store.flush() }
+        on(.NSSystemClockDidChange) { $0.beat() }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in MainActor.assumeIsolated { self?.store.flush() } }
     }
     private func checkVisible() {
@@ -100,8 +101,14 @@ struct WorkForm {
     /// In Low Power Mode with the window hidden, the menu bar counts in minutes.
     var coarse: Bool { !visible && ProcessInfo.processInfo.isLowPowerModeEnabled }
 
+    /// Compares the wall clock with one that can't be changed (and that counts sleep too).
+    private func checkClock() {
+        let d = Date(), s = ContinuousClock.now, real = (s - lastSteady) / .seconds(1), jump = d.timeIntervalSince(lastWall) - real
+        lastWall = d; lastSteady = s
+        if abs(jump) > 2 { store.clockMoved(by: jump) }
+    }
     private func beat() {
-        store.tick()
+        checkClock(); store.tick()
         let n = Date()
         if visible { clock.now = n }
         if awake, store.timer.active { menuClock.now = n }
@@ -182,7 +189,10 @@ struct WorkForm {
         case .logged(let id, let done):
             pad.clear(); play(done ? .ding : .send)
             DispatchQueue.main.async { self.scrollTo = id.uuidString }
-            if done { party = Date() }
+            if done {
+                party = Date()
+                if store.settings.autoBreak { notify("Focus done", "Your break in \(roomName(r)) has started.") }
+            }
         case .tooShort: play(.nope); say("Under a minute, so it isn't in the log.", room: r, who: friend)
         case .discarded: play(.back); say("Tossed that one. Fresh start whenever.", room: r, who: friend)
         case .breakReady(let long):
@@ -269,7 +279,7 @@ struct WorkForm {
     }
     func erase(_ id: UUID) {
         store.delete(id); play(.back)
-        if screen == .form { screen = .room }
+        if screen == .form, form.editing?.id == id { screen = .room }
         undoTimer?.cancel()
         undoTimer = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { store.forgetDeleted() } }
     }

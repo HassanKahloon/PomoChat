@@ -56,6 +56,7 @@ struct Purchase: Codable, Identifiable, Equatable {
     var name: String
     var price: Int
     var date: Date
+    var once: Bool? = nil   // was it a one-time item when bought? Missing in older logs.
 }
 
 struct Settings: Codable, Equatable {
@@ -82,6 +83,10 @@ struct Settings: Codable, Equatable {
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.name, &name); get(.color, &color); get(.focusMin, &focusMin); get(.shortMin, &shortMin); get(.longMin, &longMin)
         get(.rounds, &rounds); get(.goalMin, &goalMin); get(.sound, &sound); get(.autoBreak, &autoBreak); get(.dance, &dance)
+        // A hand-edited or damaged number shouldn't break the timer or the screens.
+        if !(0..<16).contains(color) { color = 10 }
+        focusMin = min(1440, max(1, focusMin)); shortMin = min(1440, max(1, shortMin)); longMin = min(1440, max(1, longMin))
+        rounds = min(100, max(1, rounds)); goalMin = min(1440, max(1, goalMin))
         // Rooms are the user's own, so an unreadable list is an error, never a silent reset.
         if c.contains(.rooms) {
             if let names = try? c.decode([String].self, forKey: .rooms) { if !names.isEmpty { rooms = Settings.makeRooms(names) } } // version 1
@@ -171,27 +176,36 @@ enum Fmt {
         return (c.isDate(d, equalTo: now, toGranularity: .year) ? dayF : dayYearF).string(from: d)
     }
 
+    /// Lowercase, with digits from any script (４５, ٤٥) as 0-9.
+    private static func plain(_ s: String) -> String {
+        String(s.lowercased().map { c in c.wholeNumberValue.flatMap { (0...9).contains($0) ? Character("\($0)") : nil } ?? c })
+    }
+
     /// "90", "45m", "1h 20m", "1.5h", "1:30" -> minutes
     static func parseDuration(_ raw: String) -> Int? {
-        let t = raw.lowercased().replacingOccurrences(of: ",", with: ".").filter { !$0.isWhitespace }
+        let t = plain(raw).replacingOccurrences(of: ",", with: ".").filter { !$0.isWhitespace }
         func ok(_ v: Double) -> Int? {
             guard v.isFinite, v >= 1, v <= 1440 else { return nil }
             return Int(v.rounded())
         }
-        if let m = t.wholeMatch(of: /(\d{1,2}):(\d{2})/) {
+        if let m = t.wholeMatch(of: /([0-9]{1,2}):([0-9]{2})/) {
             guard let mins = Int(m.2), mins < 60 else { return nil }
             return ok(Double(m.1)! * 60 + Double(mins))
         }
-        if let m = t.wholeMatch(of: /(\d+(?:\.\d+)?)(?:m|min|mins|minutes)?/) { return ok(Double(m.1)!) }
-        if let m = t.wholeMatch(of: /(\d+(?:\.\d+)?)(?:h|hr|hrs|hour|hours)(?:(\d{1,2})(?:m|min|mins|minutes)?)?/) {
+        if let m = t.wholeMatch(of: /([0-9]+(?:\.[0-9]+)?)(?:m|min|mins|minutes)?/) { return ok(Double(m.1)!) }
+        if let m = t.wholeMatch(of: /([0-9]+(?:\.[0-9]+)?)(?:h|hr|hrs|hour|hours)(?:([0-9]{1,2})(?:m|min|mins|minutes)?)?/) {
             return ok(Double(m.1)! * 60 + (m.2.flatMap { Double($0) } ?? 0))
         }
         return nil
     }
     /// "9", "9:30 am", "2pm", "14:05" -> minutes after midnight
     static func parseTime(_ raw: String) -> Int? {
-        let t = raw.lowercased().filter { !$0.isWhitespace && $0 != "." }
-        guard let m = t.wholeMatch(of: /(\d{1,2})(?::?(\d{2}))?(am|pm|a|p)?/), var h = Int(m.1) else { return nil }
+        // Whatever this Mac's own time format is, it has to read back.
+        if let d = timeF.date(from: raw.trimmingCharacters(in: .whitespaces)) {
+            let c = Calendar.current.dateComponents([.hour, .minute], from: d); return c.hour! * 60 + c.minute!
+        }
+        let t = plain(raw).filter { !$0.isWhitespace && $0 != "." }
+        guard let m = t.wholeMatch(of: /([0-9]{1,2})(?::?([0-9]{2}))?(am|pm|a|p)?/), var h = Int(m.1) else { return nil }
         let min = m.2.flatMap { Int($0) } ?? 0
         guard min < 60 else { return nil }
         if let ap = m.3 {
@@ -226,12 +240,16 @@ enum Fmt {
     var draftDoodle: String? { didSet { if draftDoodle != oldValue { saveSoon() } } }
     @Published private(set) var lastDeleted: Session?
     @Published private(set) var saveError: String?
+    @Published private(set) var loadNote: String?   // stays until dismissed
 
     var onEvent: (Event) -> Void = { _ in }
     let now: () -> Date
     private let file: URL
     private var loading = true
     private var pending: DispatchWorkItem?
+    private var dirty = false                       // something isn't on disk yet
+    private var backup: (from: URL, to: URL)?       // must exist before the first save
+    private var blocked = false                     // there's a log here we can't open or move, so never write over it
     private(set) var writes = 0
     // Totals are looked up constantly while drawing, so they're kept ready.
     private var byDay: [Date: [Int: Int]] = [:]
@@ -244,15 +262,17 @@ enum Fmt {
         var upgraded = false
         file = directory.appendingPathComponent("log.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        if let data = try? Data(contentsOf: file) {
+        if FileManager.default.fileExists(atPath: file.path) {
             do {
+                let data = try Data(contentsOf: file)
                 let f = try JSONDecoder().decode(SaveFile.self, from: data)
                 sessions = f.sessions; settings = f.settings; timer = f.timer
                 draft.note = f.draftNote; draftDoodle = f.draftDoodle; shop = f.shop; purchases = f.purchases
-                if f.version < SaveFile.current { upgraded = true // keep the original beside the upgraded log
-                    try? FileManager.default.copyItem(at: file, to: directory.appendingPathComponent("log-before-v\(SaveFile.current).json"))
+                if f.version != SaveFile.current { upgraded = true // keep the original beside the converted log
+                    backup = (file, directory.appendingPathComponent(f.version < SaveFile.current ? "log-before-v\(SaveFile.current).json" : "log-from-v\(f.version).json"))
                 }
                 // Every session must have a room to show up in.
+                if timer.phase == .idle, !settings.rooms.contains(where: { $0.id == timer.room }) { timer.room = settings.rooms[0].id }
                 for id in Set(sessions.map(\.room) + [timer.room]).subtracting(settings.rooms.map(\.id)).sorted() {
                     settings.rooms.append(Room(id: id, name: "Room \(id + 1)"))
                 }
@@ -260,8 +280,10 @@ enum Fmt {
             } catch {
                 // Never overwrite a log we couldn't read: set it aside first.
                 let aside = directory.appendingPathComponent("log-unreadable-\(Int(now().timeIntervalSince1970)).json")
-                try? FileManager.default.moveItem(at: file, to: aside)
-                saveError = "Couldn't read the old log. Kept a copy."
+                do {
+                    try FileManager.default.moveItem(at: file, to: aside)
+                    loadNote = "Couldn't read your log. It's safe as \(aside.lastPathComponent)"
+                } catch { blocked = true; saveError = Store.blockedNote }
             }
         } else if let n = defaultName, !n.isEmpty { settings.name = n }
         draft.changed = { [weak self] in self?.saveSoon() }
@@ -271,24 +293,36 @@ enum Fmt {
     }
 
     /// For things that change many times a second, like typing: one write once they settle.
-    func saveSoon() {
+    func saveSoon(after s: Double = 1) {
         guard !loading else { return }
-        pending?.cancel()
+        dirty = true; pending?.cancel()
         let w = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.save() } }
-        pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: w)
+        pending = w; DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: w)
     }
+    private static let blockedNote = "Can't open your log file, so nothing is being saved."
+    func dismissNote() { loadNote = nil }
     /// Call before the app quits or goes quiet.
-    func flush() { if pending != nil { save() } }
+    func flush() { if dirty { save() } }
 
     func save() {
         guard !loading else { return }
-        pending?.cancel(); pending = nil; writes += 1
+        pending?.cancel(); pending = nil; dirty = true
+        guard !blocked else { saveError = Store.blockedNote; return }
+        writes += 1
         do {
+            if let b = backup {
+                if !FileManager.default.fileExists(atPath: b.to.path) { try FileManager.default.copyItem(at: b.from, to: b.to) }
+                backup = nil
+            }
             let f = SaveFile(sessions: sessions, settings: settings, timer: timer,
                              draftNote: draftNote, draftDoodle: draftDoodle, shop: shop, purchases: purchases)
             try JSONEncoder().encode(f).write(to: file, options: .atomic)
+            dirty = false
             if saveError != nil { saveError = nil }
-        } catch { saveError = "Couldn't save. Is the disk full?" }
+        } catch {
+            saveError = "Couldn't save. Is the disk full? Trying again."
+            saveSoon(after: 15)
+        }
     }
 
     // Rooms
@@ -310,18 +344,21 @@ enum Fmt {
     /// Rooms with logged time are only hidden, so no hours are ever lost. Empty ones go away.
     func closeRoom(_ id: Int) {
         guard canClose(id), let i = settings.rooms.firstIndex(where: { $0.id == id }) else { return }
-        if sessions.contains(where: { $0.room == id }) || lastDeleted?.room == id { settings.rooms[i].closed = true } else { settings.rooms.remove(at: i) }
+        if sessions.contains(where: { $0.room == id }) || lastDeleted?.room == id { settings.rooms[i].closed = true } else {
+            settings.rooms.remove(at: i)
+            if timer.room == id { timer.room = openRooms[0].id; save() }
+        }
     }
     func reopenRoom(_ id: Int) { var r = room(id); r.closed = false; updateRoom(r) }
 
     // Log
 
-    func upsert(_ s: Session) { put(s); checkCoins() }
+    func upsert(_ s: Session) { put(s); save(); checkCoins() }
+    /// Callers save.
     private func put(_ s: Session) {
         let before = total(on: now())
         if let i = sessions.firstIndex(where: { $0.id == s.id }) { sessions[i] = s } else { sessions.append(s) }
         sessions.sort { $0.end < $1.end }
-        save()
         let goal = settings.goalMin * 60
         if goal > 0, before < goal, total(on: now()) >= goal { onEvent(.goalReached) }
     }
@@ -329,7 +366,11 @@ enum Fmt {
         guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
         lastDeleted = sessions.remove(at: i); save(); checkCoins()
     }
-    func undoDelete() { if let s = lastDeleted { lastDeleted = nil; upsert(s) } }
+    func undoDelete() { 
+        guard let s = lastDeleted else { return }
+        lastDeleted = nil; sessions.append(s); sessions.sort { $0.end < $1.end }
+        save(); coinsSeen = earned   // already celebrated the first time
+    }
     func forgetDeleted() { lastDeleted = nil }
 
     func overlaps(start: Date, seconds: Int, ignoring: UUID?) -> Bool {
@@ -358,9 +399,11 @@ enum Fmt {
     }
     var streak: Int {
         let days = byDay
+        // Some places skip midnight when the clocks change, so find each day's real start.
+        func before(_ d: Date) -> Date { cal.startOfDay(for: cal.date(byAdding: .day, value: -1, to: d)!) }
         var d = cal.startOfDay(for: now()), n = 0
-        if days[d] == nil { d = cal.date(byAdding: .day, value: -1, to: d)! }
-        while days[d] != nil { n += 1; d = cal.date(byAdding: .day, value: -1, to: d)! }
+        if days[d] == nil { d = before(d) }
+        while days[d] != nil { n += 1; d = before(d) }
         return n
     }
 
@@ -383,7 +426,7 @@ enum Fmt {
 
     // Shop
 
-    func bought(_ i: ShopItem) -> Bool { purchases.contains { $0.item == i.id } }
+    func bought(_ i: ShopItem) -> Bool { purchases.contains { $0.item == i.id && $0.once != false } }
     var shelf: [ShopItem] { shop.filter { !($0.once && bought($0)) } }
     func saveItem(_ i: ShopItem) {
         var i = i; i.price = min(9999, max(1, i.price))
@@ -393,7 +436,7 @@ enum Fmt {
     func removeItem(_ id: UUID) { shop.removeAll { $0.id == id }; save() }
     @discardableResult func buy(_ id: UUID) -> Bool {
         guard let i = shelf.first(where: { $0.id == id }), coins >= i.price else { return false }
-        purchases.append(Purchase(item: i.id, name: i.name, price: i.price, date: now())); save(); return true
+        purchases.append(Purchase(item: i.id, name: i.name, price: i.price, date: now(), once: i.once)); save(); return true
     }
     func refund(_ id: UUID) { purchases.removeAll { $0.id == id }; save() }
 
@@ -403,7 +446,7 @@ enum Fmt {
         let today = timer.roundDay.map { cal.isDate($0, inSameDayAs: now()) } ?? false
         return (today ? timer.round : 0) % max(1, settings.rounds) + 1
     }
-    func setMode(_ m: Mode) { if !timer.active { timer.mode = m; timer.phase = .idle; save() } }
+    func setMode(_ m: Mode) { if timer.phase == .idle, timer.mode != m { timer.mode = m; save() } }
 
     func start(room: Int) {
         guard !timer.active else { return }
@@ -422,6 +465,11 @@ enum Fmt {
     func resume() {
         guard timer.active, !timer.running else { return }
         timer.resumedAt = now(); save(); onEvent(.resumed)
+    }
+    /// The Mac's clock was changed by hand: keep the time worked so far, not the jump.
+    func clockMoved(by s: Double) {
+        guard timer.resumedAt != nil else { return }
+        timer.resumedAt! += s; timer.startedAt = timer.startedAt.map { $0 + s }; save()
     }
     func moveTimer(to room: Int) { timer.room = room; save() }
 
