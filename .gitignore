@@ -1,0 +1,24 @@
+# Built apps and build output
+*.app/
+.build-cache/
+.build/
+*.o
+*.dSYM/
+*.icns
+*.ttf
+
+# Test output and screenshots
+shots/
+*.png
+*.jpg
+*.log
+run.out
+
+# Personal PomoChat data
+log.json
+log-*.json
+
+# Python and macOS
+__pycache__/
+*.pyc
+.DS_Store
