@@ -13,10 +13,31 @@ struct Session: Codable, Identifiable, Equatable {
     var end: Date { start.addingTimeInterval(Double(seconds)) }
 }
 
+/// The cast. Raw values are saved in the log, so don't rename them.
+enum Kind: String, Codable, CaseIterable {
+    case tomato, strawberry, orange, banana, blueberry, watermelon, grapes, cherries
+    case pineapple, avocado, pill, leaf, mushroom, cactus, boba, egg
+    var label: String { self == .leaf ? "Weed leaf" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+}
+
+struct Room: Codable, Identifiable, Equatable {
+    var id: Int
+    var name: String
+    var mascot = Kind.tomato
+    var closed = false
+
+    init(id: Int, name: String, mascot: Kind = .tomato, closed: Bool = false) { self.id = id; self.name = name; self.mascot = mascot; self.closed = closed }
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
+        mascot = (try? c.decode(Kind.self, forKey: .mascot)) ?? .tomato
+        closed = (try? c.decode(Bool.self, forKey: .closed)) ?? false
+    }
+}
+
 struct Settings: Codable, Equatable {
     var name = "Player 1"
     var color = 10
-    var shell = 0
     var focusMin = 25
     var shortMin = 5
     var longMin = 15
@@ -24,7 +45,26 @@ struct Settings: Codable, Equatable {
     var goalMin = 120
     var sound = true
     var autoBreak = false
-    var rooms = ["Work", "Study", "Projects", "Life stuff"]
+    var dance = true
+    var rooms = Settings.makeRooms(["Work", "Study", "Projects", "Life stuff"])
+
+    static func makeRooms(_ names: [String]) -> [Room] {
+        let first: [Kind] = [.tomato, .strawberry, .leaf, .mushroom]
+        return names.enumerated().map { Room(id: $0, name: $1, mascot: first[$0 % 4]) }
+    }
+    init() {}
+    /// Missing or older fields fall back to defaults instead of failing the whole file.
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
+        get(.name, &name); get(.color, &color); get(.focusMin, &focusMin); get(.shortMin, &shortMin); get(.longMin, &longMin)
+        get(.rounds, &rounds); get(.goalMin, &goalMin); get(.sound, &sound); get(.autoBreak, &autoBreak); get(.dance, &dance)
+        // Rooms are the user's own, so an unreadable list is an error, never a silent reset.
+        if c.contains(.rooms) {
+            if let names = try? c.decode([String].self, forKey: .rooms) { if !names.isEmpty { rooms = Settings.makeRooms(names) } } // version 1
+            else { let r = try c.decode([Room].self, forKey: .rooms); if !r.isEmpty { rooms = r } }
+        }
+    }
 }
 
 enum Phase: String, Codable { case idle, focus, breakReady, rest }
@@ -55,7 +95,7 @@ struct TimerState: Codable, Equatable {
 }
 
 struct SaveFile: Codable {
-    var version = 1
+    var version = 2
     var sessions: [Session] = []
     var settings = Settings()
     var timer = TimerState()
@@ -149,6 +189,7 @@ enum Fmt {
 
     init(directory: URL, now: @escaping () -> Date = Date.init, defaultName: String? = nil) {
         self.now = now
+        var upgraded = false
         file = directory.appendingPathComponent("log.json")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: file) {
@@ -156,6 +197,14 @@ enum Fmt {
                 let f = try JSONDecoder().decode(SaveFile.self, from: data)
                 sessions = f.sessions; settings = f.settings; timer = f.timer
                 draftNote = f.draftNote; draftDoodle = f.draftDoodle
+                if f.version < 2 { upgraded = true // keep the original beside the upgraded log
+                    try? FileManager.default.copyItem(at: file, to: directory.appendingPathComponent("log-before-v2.json"))
+                }
+                // Every session must have a room to show up in.
+                for id in Set(sessions.map(\.room) + [timer.room]).subtracting(settings.rooms.map(\.id)).sorted() {
+                    settings.rooms.append(Room(id: id, name: "Room \(id + 1)"))
+                }
+                if openRooms.isEmpty { settings.rooms[0].closed = false }
             } catch {
                 // Never overwrite a log we couldn't read: set it aside first.
                 let aside = directory.appendingPathComponent("log-unreadable-\(Int(now().timeIntervalSince1970)).json")
@@ -164,6 +213,7 @@ enum Fmt {
             }
         } else if let n = defaultName, !n.isEmpty { settings.name = n }
         loading = false
+        if upgraded { save() }
     }
 
     func save() {
@@ -175,6 +225,24 @@ enum Fmt {
             if saveError != nil { saveError = nil }
         } catch { saveError = "Couldn't save. Is the disk full?" }
     }
+
+    // Rooms
+
+    var openRooms: [Room] { settings.rooms.filter { !$0.closed } }
+    var closedRooms: [Room] { settings.rooms.filter(\.closed) }
+    func room(_ id: Int) -> Room { settings.rooms.first { $0.id == id } ?? Room(id: id, name: "Room \(id + 1)") }
+    @discardableResult func addRoom(name: String, mascot: Kind) -> Int {
+        let id = (settings.rooms.map(\.id) + sessions.map(\.room) + [lastDeleted?.room ?? 0]).max()! + 1
+        settings.rooms.append(Room(id: id, name: name, mascot: mascot)); return id
+    }
+    func updateRoom(_ r: Room) { if let i = settings.rooms.firstIndex(where: { $0.id == r.id }) { settings.rooms[i] = r } }
+    func canClose(_ id: Int) -> Bool { openRooms.count > 1 && !(timer.phase != .idle && timer.room == id) }
+    /// Rooms with logged time are only hidden, so no hours are ever lost. Empty ones go away.
+    func closeRoom(_ id: Int) {
+        guard canClose(id), let i = settings.rooms.firstIndex(where: { $0.id == id }) else { return }
+        if sessions.contains(where: { $0.room == id }) || lastDeleted?.room == id { settings.rooms[i].closed = true } else { settings.rooms.remove(at: i) }
+    }
+    func reopenRoom(_ id: Int) { var r = room(id); r.closed = false; updateRoom(r) }
 
     // Log
 

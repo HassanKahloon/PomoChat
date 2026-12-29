@@ -6,7 +6,12 @@ struct TopScreen: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             Stripes()
-            if con.showStats { StatsPage() } else if con.screen == .lobby || con.screen == .settings { TitlePage() } else { LogPage() }
+            if con.showStats { StatsPage() } else {
+                VStack(spacing: 0) {
+                    Group { if con.screen == .room || con.screen == .form { LogPage() } else { TitlePage() } }.frame(maxHeight: .infinity)
+                    Stage(mode: con.stageMode, hero: con.hero)
+                }
+            }
             if let d = store.lastDeleted {
                 HStack {
                     Text("Erased \(Fmt.dur(d.seconds)) from \(con.roomName(d.room))").lineLimit(1)
@@ -18,7 +23,7 @@ struct TopScreen: View {
             }
             if let p = con.party { Confetti(began: p).id(p) }
         }
-        .font(.pixel()).foregroundStyle(Pal.ink).frame(width: 600, height: 300).clipped()
+        .font(.pixel()).foregroundStyle(Pal.ink).frame(width: 640, height: 336).clipped()
     }
 }
 
@@ -27,27 +32,23 @@ struct TitlePage: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var clock: Clock
     var body: some View {
-        let today = store.total(on: clock.now), goal = max(1, store.settings.goalMin * 60)
-        let tomatoes = today / 1500
-        VStack(spacing: 14) {
-            HStack(spacing: 20) {
-                Tomo(mood: Int(clock.now.timeIntervalSince1970) % 5 == 0 ? .blink : (today >= goal ? .happy : .awake), px: 6)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("PomoChat").font(.pixel(7))
-                    Text(today == 0 ? "Hi \(store.settings.name)! Pick a room." : "\(Fmt.dur(today)) today, goal is \(Fmt.dur(goal))").lineLimit(1)
-                }
-            }
+        let today = store.total(on: clock.now), goal = max(1, store.settings.goalMin * 60), grown = today / 1500
+        VStack(spacing: 10) {
+            Text("PomoChat").font(.pixel(7))
+            Text(today == 0 ? "Hi \(store.settings.name)! Pick a room." : "\(Fmt.dur(today)) today, goal is \(Fmt.dur(goal))").lineLimit(1)
             HStack(spacing: 2) {
                 ForEach(0..<24, id: \.self) { i in
                     Rectangle().fill(Double(i) < (Double(today) / Double(goal) * 24).rounded(.down) ? Pal.accent(store.settings.color) : Pal.stripe).frame(width: 16, height: 14)
                 }
             }.padding(6).box(Pal.paper)
                 .accessibilityElement().accessibilityLabel("Daily goal, \(min(100, today * 100 / goal)) percent")
-            HStack(spacing: 6) {
-                if tomatoes == 0 { Text("Every 25 minutes grows a tomato").foregroundStyle(Pal.soft) }
-                ForEach(0..<min(tomatoes, 12), id: \.self) { _ in Tomo(mood: .happy, px: 2) }
-                if tomatoes > 12 { Text("+\(tomatoes - 12)") }
-            }.frame(height: 32)
+            if con.stageMode != .dance {
+                HStack(spacing: 4) {
+                    if grown == 0 { Text("Every 25 minutes grows a new friend").foregroundStyle(Pal.soft) }
+                    ForEach(0..<min(grown, 14), id: \.self) { i in Mascot(kind: Kind.allCases[i % Kind.allCases.count], mood: .happy) }
+                    if grown > 14 { Text("+\(grown - 14)") }
+                }.frame(height: 36)
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -56,36 +57,40 @@ struct LogPage: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     @Environment(\.accessibilityReduceMotion) var still
+    @State private var limit = 100
     var body: some View {
-        let items = con.entries(room: con.room)
+        let all = con.entries(room: con.room), items = Array(all.suffix(limit))
         HStack(spacing: 0) {
             // One tick per message, like the strip beside a DS chat.
             VStack(spacing: 2) {
-                ForEach(items.suffix(46)) { e in
+                ForEach(items.suffix(con.stageMode == .dance ? 24 : 36)) { e in
                     Rectangle().fill(tick(e)).frame(width: 12, height: 4)
                 }
                 Spacer(minLength: 0)
             }.padding(.vertical, 12).frame(width: 24).frame(maxHeight: .infinity).background(Pal.soft.opacity(0.35)).accessibilityHidden(true)
             ScrollViewReader { sv in
                 ScrollView {
-                    LazyVStack(spacing: 8) {
+                    // Not lazy: lazy rows can come up blank when the view opens at the bottom.
+                    VStack(spacing: 8) {
+                        if all.count > items.count { Button("Show earlier") { con.play(.tap); limit += 200 }.buttonStyle(TouchButton(height: 28)) }
                         ForEach(items) { e in row(e).id(e.id) }
                     }.padding([.horizontal, .top], 10)
                 }
                 .contentMargins(.bottom, 10, for: .scrollContent)
                 .defaultScrollAnchor(.bottom)
-                .onAppear { if let l = items.last { sv.scrollTo(l.id, anchor: .bottom) } }
-                .onChange(of: con.room) { if let l = con.entries(room: con.room).last { sv.scrollTo(l.id, anchor: .bottom) } }
+                .id(con.room)
+                .onChange(of: con.stageMode) { if let l = all.last { DispatchQueue.main.async { sv.scrollTo(l.id, anchor: .bottom) } } }
                 .onChange(of: con.scrollTo) { _, t in
-                    guard let t else { return }
-                    withAnimation(still ? nil : .easeOut(duration: 0.2)) { sv.scrollTo(t, anchor: con.cursor == nil ? .bottom : .center) }
+                    guard let t, let i = all.firstIndex(where: { $0.id == t }) else { return }
+                    limit = max(limit, all.count - i + 10)   // past work can land far up the log
+                    DispatchQueue.main.async { withAnimation(still ? nil : .easeOut(duration: 0.2)) { sv.scrollTo(t, anchor: .bottom) } }
                 }
             }
         }
+        .onChange(of: con.room) { limit = 100 }
     }
     func tick(_ e: Entry) -> Color {
-        if con.cursor != nil, con.scrollTo == e.id { return .white }
-        switch e { case .msg: return Pal.accent(store.settings.color); case .notice(let n): return n.tomo ? Tomo.colors["r"]! : Pal.notice; case .day: return Pal.notice }
+        switch e { case .msg: return Pal.accent(store.settings.color); case .notice(let n): return n.who == nil ? Pal.notice : Color(0xF0437A); case .day: return Pal.notice }
     }
     @ViewBuilder func row(_ e: Entry) -> some View {
         switch e {
@@ -95,13 +100,13 @@ struct LogPage: View {
                 if t > 0 { Text("\(Fmt.dur(t)) here") }
             }
                 .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 26).background(PixelBox().fill(Pal.notice))
-        case .notice(let n) where !n.tomo:
+        case .notice(let n) where n.who == nil:
             Text(n.text).foregroundStyle(Pal.noticeText).lineLimit(1)
                 .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 26, alignment: .leading).background(PixelBox().fill(Pal.notice))
         case .notice(let n):
             HStack(spacing: 8) {
-                Tomo(px: 2)
-                Text(n.text).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.vertical, 5).box(Pal.paper, border: Tomo.colors["d"]!)
+                Mascot(kind: n.who ?? .tomato)
+                Text(n.text).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.vertical, 5).box(Pal.paper, border: Color(0xF0437A))
                 Spacer(minLength: 0)
             }
         case .msg(let s): MessageRow(s: s)
@@ -149,9 +154,9 @@ struct StatsPage: View {
         let peak = max(totals.max() ?? 0, 3600), sum = totals.reduce(0, +), best = totals.firstIndex(of: totals.max()!)
         VStack(spacing: 10) {
             HStack {
-                Button("◀") { con.dpad(-1, 0) }.accessibilityLabel("Previous week")
+                Button("◀") { con.moveWeek(-1) }.accessibilityLabel("Previous week")
                 Text("\(Fmt.day(days[0])) – \(Fmt.day(days[6]))").lineLimit(1)
-                Button("▶") { con.dpad(1, 0) }.disabled(con.weekOffset == 0).accessibilityLabel("Next week")
+                Button("▶") { con.moveWeek(1) }.disabled(con.weekOffset == 0).accessibilityLabel("Next week")
                 Spacer()
                 Text("\(Fmt.dur(sum)) total")
             }.buttonStyle(TouchButton(height: 28, pad: 8))
@@ -164,7 +169,7 @@ struct StatsPage: View {
                             ZStack {
                                 Rectangle().fill(Pal.ink)
                                 Rectangle().fill(Pal.accent(store.settings.color)).padding([.horizontal, .top], 2)
-                            }.frame(width: 24, height: totals[i] == 0 ? 2 : max(6, (CGFloat(totals[i]) / CGFloat(peak) * 118 / 2).rounded() * 2))
+                            }.frame(width: 24, height: totals[i] == 0 ? 2 : max(6, (CGFloat(totals[i]) / CGFloat(peak) * 154 / 2).rounded() * 2))
                             Text(cal.veryShortWeekdaySymbols[cal.component(.weekday, from: days[i]) - 1])
                                 .foregroundStyle(cal.isDateInToday(days[i]) ? .white : Pal.ink).frame(width: 24, height: 22)
                                 .background(cal.isDateInToday(days[i]) ? Pal.ink : .clear)
@@ -173,15 +178,21 @@ struct StatsPage: View {
                         .onHover { hover = $0 ? i : (hover == i ? nil : hover) }
                         .accessibilityElement().accessibilityLabel("\(Fmt.day(days[i])), \(Fmt.dur(totals[i]))")
                     }
-                }.padding(8).frame(width: 340, height: 194).box(Pal.paper)
+                }.padding(8).frame(width: 350, height: 230).box(Pal.paper)
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(0..<4, id: \.self) { r in
-                        HStack { Text(con.roomName(r)).lineLimit(1); Spacer(); Text(Fmt.dur(store.total(from: days[0], days: 7, room: r))).fixedSize() }
-                    }
+                    let rows = store.settings.rooms.map { ($0, store.total(from: days[0], days: 7, room: $0.id)) }
+                        .filter { $0.1 > 0 || !$0.0.closed }.sorted { $0.1 > $1.1 }
+                    PixelScroll {
+                        VStack(spacing: 4) {
+                            ForEach(rows, id: \.0.id) { r, t in
+                                HStack(spacing: 6) { Mascot(kind: r.mascot, px: 1); Text(con.roomName(r.id)).lineLimit(1); Spacer(); Text(Fmt.dur(t)).fixedSize() }.frame(height: 22)
+                            }
+                        }
+                    }.frame(height: 130)
                     Rectangle().fill(Pal.stripe).frame(height: 2)
                     HStack { Text("Streak"); Spacer(); Text(store.streak == 1 ? "1 day" : "\(store.streak) days") }
                     HStack { Text("All time"); Spacer(); Text(Fmt.dur(store.sessions.reduce(0) { $0 + $1.seconds })) }
-                }.padding(12).frame(maxWidth: .infinity, minHeight: 194, alignment: .top).box(Pal.paper)
+                }.padding(12).frame(maxWidth: .infinity, minHeight: 230, alignment: .top).box(Pal.paper)
             }
             Text("Point at a bar to see its time").foregroundStyle(Pal.soft)
         }.padding(14)

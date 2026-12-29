@@ -28,15 +28,6 @@ enum Pal {
         return l > 0.2 ? ink : .white
     }
 
-    struct Shell { let name: String, body: Color, deep: Color, text: Color, key: Color, keyText: Color }
-    static let shells = [
-        Shell(name: "Crimson", body: Color(0xD92B3A), deep: Color(0xA81C2A), text: .white, key: Color(0x26262C), keyText: .white),
-        Shell(name: "Electric blue", body: Color(0x1C74D8), deep: Color(0x1257A6), text: .white, key: Color(0x26262C), keyText: .white),
-        Shell(name: "Sea green", body: Color(0x7ED8C3), deep: Color(0x57B5A0), text: ink, key: Color(0xFBFCFD), keyText: ink),
-        Shell(name: "Peach pink", body: Color(0xF6A9B8), deep: Color(0xDB8597), text: ink, key: Color(0xFBFCFD), keyText: ink),
-        Shell(name: "White", body: Color(0xF0F0F2), deep: Color(0xC9CAD0), text: ink, key: Color(0xD92B3A), keyText: .white),
-    ]
-    static func shell(_ i: Int) -> Shell { shells[clamp(i, shells.count)] }
     static func clamp(_ i: Int, _ n: Int) -> Int { min(max(0, i), n - 1) }
 }
 
@@ -86,40 +77,6 @@ struct TouchButton: ButtonStyle {
             .offset(y: c.isPressed ? 2 : 0)
             .background(alignment: .bottom) { PixelBox().fill(Pal.ink.opacity(0.35)).offset(y: 2) }
             .opacity(on ? 1 : 0.4).contentShape(Rectangle())
-    }
-}
-
-// MARK: Tomo the tomato
-
-enum Mood { case awake, blink, focus, asleep, happy }
-struct Tomo: View {
-    var mood = Mood.awake
-    var px: CGFloat = 4
-    static let top = [
-        ".......gg.......", "...gg.gg.gg.....", "....gggggggg....", "..rrrggggggrrr..",
-        ".rrwrrrggrrrrrr.", "rrwwrrrrrrrrrrrr", "rrwrrrrrrrrrrrrr", "rrrrrrrrrrrrrrrr"]
-    static let bottom = ["drrrrrrrrrrrrrrd", ".ddrrrrrrrrrrdd.", "..dddrrrrrrddd..", "....dddddddd...."]
-    static func face(_ m: Mood) -> [String] {
-        switch m {
-        case .awake:  ["rrrrkrrrrrrkrrrr", "rrrrkrrrrrrkrrrr", "rrbbrrkrrkrrbbrr", "rrrrrrrkkrrrrrrr"]
-        case .blink:  ["rrrrrrrrrrrrrrrr", "rrrkkkrrrrkkkrrr", "rrbbrrkrrkrrbbrr", "rrrrrrrkkrrrrrrr"]
-        case .focus:  ["rrrkkkrrrrkkkrrr", "rrrrkrrrrrrkrrrr", "rrbbrrrrrrrrbbrr", "rrrrrrkkkkrrrrrr"]
-        case .asleep: ["rrrrrrrrrrrrrrrr", "rrrkkkrrrrkkkrrr", "rrbbrrrkkrrrbbrr", "rrrrrrrkkrrrrrrr"]
-        case .happy:  ["rrrrkrrrrrrkrrrr", "rrrkrkrrrrkrkrrr", "rrbbrkkkkkkrbbrr", "rrrrrrkwwkrrrrrr"]
-        }
-    }
-    static let colors: [Character: Color] = ["g": Color(0x2E9E4A), "r": Color(0xEF4B41), "d": Color(0xC2322F), "w": Color(0xFFE3DC),
-                                             "k": Color(0x2A1B1E), "b": Color(0xFF9A8A)]
-    var body: some View {
-        Canvas { c, _ in
-            for (y, row) in (Self.top + Self.face(mood) + Self.bottom).enumerated() {
-                for (x, ch) in row.enumerated() {
-                    if let col = Self.colors[ch] {
-                        c.fill(Path(CGRect(x: CGFloat(x) * px, y: CGFloat(y) * px, width: px, height: px)), with: .color(col))
-                    }
-                }
-            }
-        }.frame(width: 16 * px, height: 16 * px).accessibilityHidden(true)
     }
 }
 
@@ -203,7 +160,7 @@ enum Doodle {
 // MARK: Sound. Little square-wave jingles, synthesised so there are no audio files.
 
 @MainActor final class Beeper {
-    enum Tune { case tap, enter, back, start, pause, send, ding, goal, nope }
+    enum Tune { case tap, enter, back, start, pause, send, ding, goal, nope, boing }
     private let engine = AVAudioEngine(), node = AVAudioPlayerNode()
     private let fmt = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
     private var ready = false
@@ -218,6 +175,7 @@ enum Doodle {
         case .send: [(988, 0.05), (1319, 0.05), (1760, 0.1)]
         case .ding: [(784, 0.12), (784, 0.06), (1047, 0.12), (1319, 0.12), (1568, 0.12), (1319, 0.1), (1568, 0.35)]
         case .goal: [(523, 0.1), (659, 0.1), (784, 0.1), (1047, 0.2), (784, 0.1), (1047, 0.1), (1319, 0.1), (1568, 0.45)]
+        case .boing: [(392, 0.03), (523, 0.03), (698, 0.03), (932, 0.05)]
         case .nope: [(196, 0.09), (0, 0.03), (165, 0.15)]
         }
     }

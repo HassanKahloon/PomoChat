@@ -1,10 +1,10 @@
 import SwiftUI
 import UserNotifications
 
-enum Screen { case lobby, room, form, settings }
+enum Screen { case lobby, room, form, settings, editRoom }
 
 struct Notice: Identifiable, Equatable {
-    let id = UUID(); let date: Date; let room: Int?; let text: String; let tomo: Bool
+    let id = UUID(); let date: Date; let room: Int?; let text: String; let who: Kind?
 }
 enum Entry: Identifiable {
     case day(Date), msg(Session), notice(Notice)
@@ -46,7 +46,8 @@ struct WorkForm {
     @Published var form = WorkForm()
     @Published var notices: [Notice] = []
     @Published var scrollTo: String?
-    @Published var cursor: Int?
+    @Published var stageBegan = Date()
+    @Published var draftRoom = Room(id: -1, name: "")   // id -1 while it's new
     @Published var party: Date?
     @Published var weekOffset = 0
     private var formReturn = Screen.lobby
@@ -58,6 +59,7 @@ struct WorkForm {
         self.store = store
         pad.load(store.draftDoodle)
         if store.timer.active || store.timer.phase == .breakReady { room = store.timer.room; screen = .room }
+        else { room = store.openRooms.first?.id ?? 0 }
         store.onEvent = { [weak self] in self?.handle($0) }
         heartbeat = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
         RunLoop.main.add(heartbeat!, forMode: .common)
@@ -73,18 +75,25 @@ struct WorkForm {
     }
 
     func play(_ t: Beeper.Tune) { if store.settings.sound { beeper.play(t) } }
-    func roomName(_ i: Int) -> String {
-        let n = store.settings.rooms.indices.contains(i) ? store.settings.rooms[i].trimmingCharacters(in: .whitespaces) : ""
-        return n.isEmpty ? "Room \(letter(i))" : n
+    func roomName(_ id: Int) -> String {
+        let n = store.room(id).name.trimmingCharacters(in: .whitespaces)
+        return n.isEmpty ? "Room \(id + 1)" : n
     }
-    func letter(_ i: Int) -> String { ["A", "B", "C", "D"][Pal.clamp(i, 4)] }
+    var stageMode: StageMode {
+        switch store.timer.phase {
+        case .focus: store.timer.running ? .dance : .idle
+        case .rest: .nap
+        case .idle, .breakReady: .idle
+        }
+    }
+    var hero: Kind { store.room(store.timer.phase == .idle ? room : store.timer.room).mascot }
 
     // Chat log
 
-    func say(_ text: String, room: Int?, tomo: Bool = false) {
-        let n = Notice(date: Date(), room: room, text: text, tomo: tomo)
+    func say(_ text: String, room: Int?, who: Kind? = nil) {
+        let n = Notice(date: Date(), room: room, text: text, who: who)
         notices.append(n); if notices.count > 60 { notices.removeFirst() }
-        scrollTo = n.id.uuidString; cursor = nil
+        scrollTo = n.id.uuidString
     }
     func entries(room: Int) -> [Entry] {
         let c = Calendar.current
@@ -105,31 +114,32 @@ struct WorkForm {
     // Timer events
 
     private func handle(_ e: Event) {
-        let r = store.timer.room
+        let r = store.timer.room, friend = store.room(r).mascot
+        switch e { case .started, .paused, .resumed, .breakStarted, .breakDone, .breakSkipped, .discarded, .logged: stageBegan = Date(); default: break }
         switch e {
         case .started:
             play(.start); askToNotify()
-            say(store.timer.mode == .pomo ? "\(Fmt.dur(Int(store.timer.target))) on the clock. Let's go!" : "Counting up. Take your time!", room: r, tomo: true)
+            say(store.timer.mode == .pomo ? ["\(Fmt.dur(Int(store.timer.target))) on the clock. Let's go!", "Music's on! You work, we'll dance.", "\(Fmt.dur(Int(store.timer.target)))? Easy. We've got you."].randomElement()! : "Counting up. Take your time!", room: r, who: friend)
         case .paused: play(.pause)
         case .resumed: play(.start)
         case .logged(let id, let done):
-            pad.clear(); play(done ? .ding : .send); cursor = nil
+            pad.clear(); play(done ? .ding : .send)
             DispatchQueue.main.async { self.scrollTo = id.uuidString }
             if done { party = Date() }
-        case .tooShort: play(.nope); say("Under a minute, so it isn't in the log.", room: r, tomo: true)
-        case .discarded: play(.back); say("Tossed that one. Fresh start whenever.", room: r, tomo: true)
+        case .tooShort: play(.nope); say("Under a minute, so it isn't in the log.", room: r, who: friend)
+        case .discarded: play(.back); say("Tossed that one. Fresh start whenever.", room: r, who: friend)
         case .breakReady(let long):
-            say(long ? "That's a full set! Take a long break." : "Done! Stretch your legs for a bit.", room: r, tomo: true)
+            say(long ? "That's a full set! Take a long break." : "Done! Stretch your legs for a bit.", room: r, who: friend)
             notify("Focus done", "\(Fmt.dur(Int(store.timer.target))) break is ready in \(roomName(r)).")
         case .breakStarted:
-            play(.enter); say("Break time. I'll come get you.", room: r, tomo: true)
+            play(.enter); say("Nap time. We'll wake you up.", room: r, who: friend)
         case .breakDone:
-            play(.ding); say("Break's over. Ready for another?", room: r, tomo: true)
+            play(.ding); say("Break's over. Ready for another?", room: r, who: friend)
             notify("Break's over", "Ready for another round in \(roomName(r))?")
         case .breakSkipped: play(.tap)
         case .goalReached:
             party = Date()
-            DispatchQueue.main.async { self.play(.goal); self.say("Daily goal reached! You did \(Fmt.dur(self.store.total(on: Date()))) today.", room: nil, tomo: true) }
+            DispatchQueue.main.async { self.play(.goal); self.say("Daily goal reached! You did \(Fmt.dur(self.store.total(on: Date()))) today.", room: nil, who: friend) }
         }
     }
     private var canNotify: Bool { Bundle.main.bundleIdentifier != nil }
@@ -146,14 +156,32 @@ struct WorkForm {
     // Navigation
 
     func enter(_ r: Int) {
-        let r = (r + 4) % 4
-        room = r; screen = .room; showStats = false; cursor = nil; play(.enter)
-        notices.removeAll { !$0.tomo && $0.room == r }
-        say("Now entering room \(letter(r)): \(store.settings.name)", room: r)
+        room = r; screen = .room; showStats = false; play(.enter)
+        notices.removeAll { $0.who == nil && $0.room == r }
+        say("Now entering \(roomName(r)): \(store.settings.name)", room: r)
+    }
+    func lobby() { play(.back); showStats = false; screen = .lobby }
+    func newRoom() {
+        play(.tap)
+        let used = Set(store.openRooms.map(\.mascot))
+        draftRoom = Room(id: -1, name: "", mascot: Kind.allCases.first { !used.contains($0) } ?? Kind.allCases.randomElement()!)
+        screen = .editRoom
+    }
+    func editRoom(_ id: Int) { play(.tap); draftRoom = store.room(id); screen = .editRoom }
+    func saveRoom() {
+        draftRoom.name = draftRoom.name.trimmingCharacters(in: .whitespaces)
+        guard !draftRoom.name.isEmpty else { play(.nope); return }
+        if draftRoom.id < 0 { enter(store.addRoom(name: draftRoom.name, mascot: draftRoom.mascot)) }
+        else { store.updateRoom(draftRoom); room = draftRoom.id; play(.send); screen = .lobby }
+    }
+    func closeRoom() {
+        store.closeRoom(draftRoom.id)
+        if !store.openRooms.contains(where: { $0.id == room }) { room = store.openRooms[0].id }
+        lobby()
     }
     func openForm(editing s: Session? = nil) {
-        if screen != .form { formReturn = screen == .settings ? .lobby : screen }
-        play(.tap)
+        if screen != .form { formReturn = screen == .room ? .room : .lobby }
+        play(.tap); showStats = false
         if let s {
             form = WorkForm(editing: s, room: s.room, day: s.start, start: Fmt.time(s.start), dur: Fmt.dur(s.seconds), note: s.note)
             form.original = (s.start, form.start, form.dur)
@@ -170,7 +198,7 @@ struct WorkForm {
         var s = form.editing ?? Session(room: form.room, start: start, seconds: secs)
         s.room = form.room; s.start = start; s.seconds = secs; s.note = form.note.trimmingCharacters(in: .whitespacesAndNewlines)
         play(.send)
-        room = s.room; showStats = false; cursor = nil
+        room = s.room; showStats = false
         store.upsert(s)
         DispatchQueue.main.async { self.scrollTo = s.id.uuidString }
         if form.editing != nil { screen = .room; return }
@@ -185,16 +213,8 @@ struct WorkForm {
         undoTimer = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { store.forgetDeleted() } }
     }
 
-    // Shell buttons
+    // Buttons
 
-    func pressA() {
-        switch screen {
-        case .lobby: enter(room)
-        case .form: sendForm()
-        case .settings: pressB()
-        case .room: timerButton()
-        }
-    }
     func timerButton() {
         let t = store.timer
         switch t.phase {
@@ -203,20 +223,7 @@ struct WorkForm {
         case .focus, .rest: t.running ? store.pause() : store.resume()
         }
     }
-    func pressB() {
-        play(.back)
-        if showStats { showStats = false; return }
-        screen = screen == .form ? formReturn : .lobby
-    }
-    func pressX() { play(.tap); showStats.toggle(); weekOffset = 0 }
-    func pressY() { openForm() }
-    func home() { play(.back); showStats = false; screen = .lobby }
-    func dpad(_ dx: Int, _ dy: Int) {
-        if showStats { if dx != 0 { play(.tap); weekOffset = min(0, weekOffset + dx) }; return }
-        if screen == .lobby { play(.tap); room = (room + dx + dy + 4) % 4; return }
-        if dx != 0 { if screen == .room { enter(room + dx) }; return }
-        let e = entries(room: room); guard !e.isEmpty else { return }
-        play(.tap)
-        cursor = min(max(0, (cursor ?? e.count - 1) + dy), e.count - 1); scrollTo = e[cursor!].id
-    }
+    func back() { play(.back); screen = screen == .form ? formReturn : .lobby }
+    func toggleStats() { play(.tap); showStats.toggle(); weekOffset = 0 }
+    func moveWeek(_ d: Int) { play(.tap); weekOffset = min(0, weekOffset + d) }
 }
