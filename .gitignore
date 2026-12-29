@@ -10,6 +10,7 @@
 # Test output and screenshots
 shots/
 *.png
+!docs/images/*.png
 *.jpg
 *.log
 run.out
