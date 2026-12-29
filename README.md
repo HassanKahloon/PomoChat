@@ -138,4 +138,4 @@ POMOCHAT_DATA=/tmp/pomochat-test ./PomoChat.app/Contents/MacOS/PomoChat
 
 ## License
 
-[MIT](LICENSE). Use it, change it and share it, as long as you keep the copyright notice.
+[MIT](LICENSE). Do whatever you want but keep the copyright notice.
