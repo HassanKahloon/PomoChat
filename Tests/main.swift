@@ -101,6 +101,72 @@ import Foundation
     // fast totals match the slow way
     let slow = k2.sessions.filter { cal.isDate($0.start, inSameDayAs: t) }.reduce(0) { $0 + $1.seconds }
     check(k2.total(on: t) == slow && k2.allTime == k2.sessions.reduce(0) { $0 + $1.seconds }, "indexed totals")
+    // From here the clock starts at ten in the morning, so nothing below can run into midnight by accident.
+    t = cal.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 10))!
+    // undo, edits and rooms reach the disk
+    do {
+        let d = tmp(), a = Store(directory: d, now: { t }); func reopened() -> Store { Store(directory: d, now: { t }) }
+        a.upsert(Session(room: 1, start: t - 9000, seconds: 3000, note: "keep", doodle: "AQE=")); let one = a.sessions[0]
+        a.delete(one.id); check(reopened().sessions.isEmpty, "a delete is saved")
+        a.undoDelete(); check(reopened().sessions == [one], "undo survives a relaunch"); a.undoDelete(); check(a.sessions.count == 1, "undo works once")
+        var e = one; e.room = 2; e.seconds = 1200; e.start = t - 86400 * 2; a.upsert(e)
+        check(a.sessions == [e] && a.total(on: one.start) == 0 && a.total(on: e.start, room: 2) == 1200 && a.allTime == 1200 && a.coins == 0, "an edit replaces the session and its totals")
+        check(reopened().sessions == [e], "and is saved")
+        a.delete(e.id); a.closeRoom(2); check(a.room(2).closed, "a room with something to undo is only hidden"); a.undoDelete(); check(a.rooms(on: e.start) == [2: 1200], "so undo still has its room")
+        a.start(room: 0); a.moveTimer(to: 3); check(reopened().timer.room == 3, "moving the timer is saved"); t += 1500; a.tick(); check(a.sessions.last?.room == 3, "and logs in the new room"); a.skipBreak()
+        a.settings.dance = false; a.draftDoodle = "AgI="; a.flush(); let r = reopened(); check(!r.settings.dance && r.draftDoodle == "AgI=", "settings and the unsent doodle are saved")
+    }
+    // buttons that don't apply right now do nothing
+    do {
+        var ev: [Event] = []; let a = Store(directory: tmp(), now: { t }); a.onEvent = { ev.append($0) }
+        func same(_ what: String, _ go: () -> Void) { ev = []; let before = a.timer; go(); check(a.timer == before && ev.isEmpty && a.sessions.isEmpty, "\(what) does nothing: \(ev)") }
+        for (n, go) in [("pause", a.pause), ("resume", a.resume), ("finish", a.finish), ("discard", a.discard), ("skip", a.skipBreak), ("break", { a.startBreak() })] { same("idle: \(n)", go) }
+        a.start(room: 1); same("running: resume", a.resume); same("running: start") { a.start(room: 2) }; same("running: skip", a.skipBreak); same("running: break") { a.startBreak() }; same("running: mode") { a.setMode(.stopwatch) }
+        a.pause(); same("paused: pause", a.pause); same("paused: start") { a.start(room: 2) }
+        // breaks can be paused, and finishing one never logs time
+        a.resume(); t += 1500; a.tick(); let logged = a.sessions; a.startBreak(); t += 100; a.pause(); t += 5000; a.tick(); check(a.timer.phase == .rest && a.timer.elapsed(t) == 100, "a paused break waits")
+        a.finish(); a.discard(); check(a.timer.phase == .rest, "a break can't be finished or tossed"); a.resume(); t += 200; a.tick(); check(a.timer.phase == .idle && a.sessions == logged, "a break isn't work")
+    }
+    // break lengths, and rounds start over each morning
+    do {
+        let a = Store(directory: tmp(), now: { t }); a.settings.shortMin = 3; a.settings.longMin = 20; a.settings.rounds = 2; a.settings.focusMin = 10
+        a.start(room: 0); a.settings.focusMin = 50; t += 600; a.tick(); check(a.sessions.last?.seconds == 600, "changing the length doesn't touch a running session")
+        check(a.timer.phase == .breakReady && a.timer.target == 180, "short break length"); a.skipBreak(); check(a.currentRound == 2, "second round")
+        a.start(room: 0); t += 3000; a.tick(); check(a.timer.target == 1200, "long break length"); a.skipBreak()
+        a.start(room: 0); t += 3000; a.tick(); a.skipBreak(); check(a.currentRound == 2, "mid-set"); t += 86400; check(a.currentRound == 1, "a new day starts at round one")
+    }
+    // coins after the log shrinks
+    do {
+        let a = Store(directory: tmp(), now: { t }); a.upsert(Session(room: 0, start: t - 9000, seconds: 3000)); let tea = ShopItem(name: "Tea", price: 2); a.saveItem(tea)
+        check(a.buy(tea.id) && a.coins == 0, "spent"); a.delete(a.sessions[0].id); check(a.coins == -2 && !a.buy(tea.id) && a.purchases.count == 1, "a debt buys nothing")
+        a.saveItem(ShopItem(name: "Car", price: 123_456)); check(a.shop.last?.price == 9999, "price has a ceiling"); check(!a.buy(UUID()), "unknown item")
+    }
+    // the clock, and a full log exactly as version 4.0 writes it
+    check([0, 59, 60, 3599, 3600, 36061].map(Fmt.clock) == ["00:00", "00:59", "01:00", "59:59", "1:00:00", "10:01:01"], "clock text")
+    check([0, 30, 60, 3600, 4800].map(Fmt.dur) == ["0m", "30s", "1m", "1h", "1h 20m"], "length text")
+    do {
+        let d = tmp(), id = "E621E1F8-C36C-495A-93FC-0C247A3E6E5F"; try! FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        try! Data(#"{"version":3,"sessions":[{"id":"\#(id)","room":4,"start":700000000,"seconds":4500,"note":"hi 🍅","doodle":"AwI="}],"settings":{"name":"Ann","color":3,"focusMin":50,"shortMin":6,"longMin":25,"rounds":3,"goalMin":90,"sound":false,"autoBreak":true,"dance":false,"rooms":[{"id":0,"name":"Work","mascot":"egg","closed":true,"color":7},{"id":4,"name":"Guitar","mascot":"boba","closed":false,"color":12}]},"timer":{"phase":"focus","mode":"stopwatch","room":4,"target":3000,"accumulated":700,"round":1},"draftNote":"d","draftDoodle":"AQE=","shop":[{"id":"\#(id)","name":"Tea","price":2,"once":true}],"purchases":[{"id":"\#(id)","item":"\#(id)","name":"Tea","price":2,"date":700000000}]}"#.utf8).write(to: d.appendingPathComponent("log.json"))
+        let a = Store(directory: d, now: { t }), s = a.settings
+        check(a.loadNote == nil && a.saveError == nil, "a 4.0 log opens"); check(a.sessions.first?.note == "hi 🍅" && a.sessions.first?.doodle == "AwI=" && a.allTime == 4500, "its sessions")
+        check(s.name == "Ann" && [s.color, s.focusMin, s.shortMin, s.longMin, s.rounds, s.goalMin] == [3, 50, 6, 25, 3, 90] && !s.sound && s.autoBreak && !s.dance, "its settings"); check(!s.dark && s.shades, "light mode, with sunglasses ready")
+        check(s.rooms == [Room(id: 0, name: "Work", mascot: .egg, closed: true, color: 7), Room(id: 4, name: "Guitar", mascot: .boba, color: 12)], "its rooms")
+        check(a.timer.mode == .stopwatch && a.timer.elapsed(t) == 700 && a.draftNote == "d" && a.draftDoodle == "AQE=", "its paused timer and draft")
+        check(a.shop.first?.once == true && a.purchases.first?.price == 2 && a.shelf.isEmpty && a.coins == 1, "its shop, from before purchases said they were one-time")
+    }
+    // names the log depends on
+    check(Set(["tomato", "strawberry", "orange", "banana", "blueberry", "watermelon", "grapes", "cherries", "pineapple", "avocado", "pill", "leaf", "mushroom", "cactus", "boba", "egg"]).isSubset(of: Kind.allCases.map(\.rawValue)), "saved character names still exist")
+    check([Phase.idle, .focus, .breakReady, .rest].map(\.rawValue) == ["idle", "focus", "breakReady", "rest"] && [Mode.pomo, .stopwatch].map(\.rawValue) == ["pomo", "stopwatch"], "saved timer names")
+    check(Room.colorOrder.sorted() == Array(0..<16), "every swatch is used once")
+    // travelling: days are counted in the new time zone
+    do {
+        let home = NSTimeZone.default; defer { NSTimeZone.default = home }
+        NSTimeZone.default = TimeZone(identifier: "America/New_York")!
+        let late = Date(timeIntervalSince1970: 1_773_198_000), a = Store(directory: tmp(), now: { late + 7200 })   // 11 PM on 10 March there
+        a.upsert(Session(room: 0, start: late, seconds: 600)); let was = Calendar(identifier: .gregorian).component(.day, from: late), total = a.total(on: late)
+        NSTimeZone.default = TimeZone(identifier: "Asia/Tokyo")!; a.index()
+        check(was == 10 && Calendar(identifier: .gregorian).component(.day, from: late) == 11, "the zone really changed"); check(total == 600 && a.total(on: late) == 600 && a.streak == 1, "time follows you to the new zone")
+    }
     // dances: everyone stays on stage, and nobody teleports in view
     for width in [500.0, 640, 940, 1500] { for mode in [StageMode.dance, .idle, .nap] { for hero in width == 640 ? Kind.allCases : [.tomato, .pill, .mushroom] {
         var last: [Kind: Double] = [:], lastY: [Kind: Double] = [:], bad = ""

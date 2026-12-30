@@ -1,4 +1,4 @@
-"""Sample logs for the visual tests: a normal week, extremes, a new user, and a timer about to pay out."""
+"""Sample logs for the visual tests: a normal week, extremes, a new user, one to click through, and a timer about to pay out."""
 import json, os, sys, time, uuid
 out = sys.argv[1]; now = time.time() - 978307200
 day = now - (time.time() - time.mktime((*time.localtime()[:3], 0, 0, 0, 0, 0, -1)))   # midnight
@@ -20,4 +20,5 @@ write("extreme", [ses(i % 30, day - 86400 * (i % 7 + 1) + 3000 * (i % 20), 590, 
       shop=[dict(id=boba, name="W" * 30, price=9999, once=False), dict(id=u(), name="M" * 30, price=1, once=True)],
       purchases=[dict(id=u(), item=boba, name="W" * 30, price=1234, date=now - 86400 * 400)])
 write("empty", [], dict(rooms=[room(0, "Work")]))
+write("clicks", [], dict(rooms=[room(i, n) for i, n in enumerate(["Work", "Study", "Projects", "Life stuff"])]))
 write("live", [], dict(rooms=[room(0, "Work"), room(1, "Study")], focusMin=25), dict(phase="focus", mode="pomo", target=1514, startedAt=now - 1490, resumedAt=now + 1.5, accumulated=1494, room=0))
