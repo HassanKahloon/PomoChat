@@ -233,12 +233,12 @@ struct WorkForm {
     }
     func lobby() { play(.back); showStats = false; screen = .lobby }
     func newRoom() {
-        play(.tap)
+        play(.tap); showStats = false
         let used = Set(store.openRooms.map(\.mascot))
         draftRoom = Room(id: -1, name: "", mascot: Kind.allCases.first { !used.contains($0) } ?? Kind.allCases.randomElement()!, color: store.nextColor)
         screen = .editRoom
     }
-    func editRoom(_ id: Int) { play(.tap); draftRoom = store.room(id); screen = .editRoom }
+    func editRoom(_ id: Int) { play(.tap); showStats = false; draftRoom = store.room(id); screen = .editRoom }
     func saveRoom() {
         draftRoom.name = draftRoom.name.trimmingCharacters(in: .whitespaces)
         guard !draftRoom.name.isEmpty else { play(.nope); return }
@@ -299,7 +299,7 @@ struct WorkForm {
     // Shop
 
     func openShop() { play(.tap); showStats = false; screen = .shop }
-    func editItem(_ i: ShopItem?) { play(.tap); draftItem = i ?? ShopItem(); screen = .editItem }
+    func editItem(_ i: ShopItem?) { play(.tap); showStats = false; draftItem = i ?? ShopItem(); screen = .editItem }
     func saveItem() {
         draftItem.name = draftItem.name.trimmingCharacters(in: .whitespaces)
         guard !draftItem.name.isEmpty else { play(.nope); return }

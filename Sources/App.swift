@@ -62,7 +62,7 @@ struct MenuItems: View {
     @Environment(\.openWindow) var open
     var body: some View {
         let t = store.timer
-        Text("\(Fmt.dur(store.total(on: Date()))) today, \(store.coins) \(store.coins == 1 ? "coin" : "coins")")
+        Text("\(Fmt.dur(store.total(on: Date()))) today, \(Fmt.count(store.coins, "coin"))")
         Button(t.phase == .idle ? "Start in \(con.roomName(con.room))" : t.phase == .breakReady ? "Start Break" : t.running ? "Pause" : "Resume") { con.timerButton() }
         if t.phase == .focus { Button("Finish and Log") { store.finish() } }
         Divider()
@@ -134,7 +134,7 @@ struct CoinChip: View {
     @EnvironmentObject var clock: Clock
     var body: some View {
         Button { con.openShop() } label: { HStack(spacing: 5) { Coin(); Text("\(store.coins)").foregroundStyle(Pal.noticeText) }.fixedSize() }
-            .buttonStyle(.plain).help("Your coins").accessibilityLabel("\(store.coins) coins, open shop")
+            .buttonStyle(.plain).help("Your coins").accessibilityLabel("\(Fmt.count(store.coins, "coin")), open shop")
     }
 }
 /// The running timer, from wherever you are. Click to go to its room.
@@ -145,7 +145,7 @@ struct LiveChip: View {
     var body: some View {
         let t = store.timer, e = t.elapsed(Date())
         if t.active {
-            Button { if con.screen != .room || con.room != t.room { con.enter(t.room) } } label: {
+            Button { if con.showStats || con.screen != .room || con.room != t.room { con.enter(t.room) } } label: {
                 HStack(spacing: 6) {
                     Mascot(kind: store.room(t.room).mascot, px: 1)
                     Text(Fmt.clock(t.countsUp ? Int(e) : max(0, Int((t.target - e).rounded(.up))))).fixedSize()

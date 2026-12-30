@@ -178,10 +178,10 @@ struct ItemRow: View {
                     }
                 }.frame(height: 8)
             }
-            HStack(spacing: 6) { Coin(); Text("\(item.price)") }.fixedSize().accessibilityElement().accessibilityLabel("\(item.price) coins")
+            HStack(spacing: 6) { Coin(); Text("\(item.price)") }.fixedSize().accessibilityElement().accessibilityLabel(Fmt.count(item.price, "coin"))
             Button("Edit") { con.editItem(item) }.buttonStyle(TouchButton(height: 32, pad: 8)).accessibilityLabel("Edit \(item.name)")
             Button(can ? "Buy" : "\(item.price - store.coins) to go") { con.buy(item) }.disabled(!can)
-                .buttonStyle(TouchButton(fill: can ? Pal.gold : Pal.paper, text: can ? Pal.onLight : Pal.ink, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(item.price - store.coins) more coins for \(item.name)")
+                .buttonStyle(TouchButton(fill: can ? Pal.gold : Pal.paper, text: can ? Pal.onLight : Pal.ink, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(Fmt.count(item.price - store.coins, "more coin")) for \(item.name)")
         }.padding(.horizontal, 12).frame(height: 56).box(Pal.paper)
     }
 }
@@ -327,7 +327,7 @@ struct TimerFace: View {
             VStack(alignment: .trailing, spacing: 6) {
                 Text(status).multilineTextAlignment(.trailing).fixedSize().foregroundStyle(Pal.soft)
                 HStack(spacing: 5) { Coin(); Text("in \(Int((Double(store.toNextCoin) / 60).rounded(.up)))m") }.fixedSize()
-                    .help("Work left until your next coin").accessibilityElement().accessibilityLabel("Next coin in \(Int((Double(store.toNextCoin) / 60).rounded(.up))) minutes")
+                    .help("Work left until your next coin").accessibilityElement().accessibilityLabel("Next coin in \(Fmt.count(Int((Double(store.toNextCoin) / 60).rounded(.up)), "minute"))")
             }
         }.padding(.horizontal, edge)
     }

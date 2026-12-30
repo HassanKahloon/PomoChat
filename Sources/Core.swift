@@ -158,6 +158,8 @@ enum Event: Equatable {
 // MARK: Text helpers
 
 enum Fmt {
+    /// "1 coin", "2 coins", "1 more minute"
+    static func count(_ n: Int, _ thing: String) -> String { "\(n) \(thing)\(n == 1 ? "" : "s")" }
     static func dur(_ s: Int) -> String {
         let m = s / 60
         if s > 0 && m == 0 { return "\(s)s" }

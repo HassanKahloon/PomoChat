@@ -180,8 +180,8 @@ extension UITests {
         w.setContentSize(NSSize(width: 900, height: 860)); await rest()
         // The timer beside the coins leads back to its room
         s.start(room: 1); s.pause()
-        for (from, go) in [("the rooms", con.lobby), ("another room", { con.enter(2) }), ("the shop", con.openShop), ("settings", { con.screen = .settings })] as [(String, () -> Void)] {
-            go(); await use("AXWindows", "the running timer", #line) { $0.role == "AXButton" && $0.help == "Go to Study" }; await expect(con.screen == .room && con.room == 1, "from \(from) to the timer's room")
+        for (from, go) in [("the rooms", con.lobby), ("another room", { con.enter(2) }), ("the shop", con.openShop), ("settings", { con.screen = .settings }), ("stats over its own room", { con.enter(1); con.toggleStats() })] as [(String, () -> Void)] {
+            go(); await use("AXWindows", "the running timer", #line) { $0.role == "AXButton" && $0.help == "Go to Study" }; await expect(con.screen == .room && con.room == 1 && !con.showStats, "from \(from) to the timer's room")
         }
         s.moveTimer(to: 3); await use("AXWindows", "the running timer", #line) { $0.role == "AXButton" && $0.help == "Go to Life stuff" }; await expect(con.room == 3, "and it follows the timer"); s.discard(); await expect(!seen().contains { $0.help.hasPrefix("Go to") }, "nothing to go to when idle")
 
@@ -236,6 +236,11 @@ extension UITests {
         await expect(s.sessions.count == 1 && s.sessions[0].start == cal.date(bySettingHour: 9, minute: 0, second: 0, of: past) && s.sessions[0].seconds == 2700 && s.sessions[0].note == "essay" && s.sessions[0].room == 2, "Return in the note sends what was typed")
         await type("1h", "Worked"); await enter(); await expect(s.sessions.count == 2 && s.sessions.last?.seconds == 3600, "Return in the length"); await type("15:00", "Started"); await enter(); await expect(s.sessions.count == 3 && s.sessions.last?.start == cal.date(bySettingHour: 15, minute: 0, second: 0, of: past), "Return in the time")
         if let x = s.sessions.first { con.openForm(editing: x) }; await type("report", "Note"); await enter(); await expect(s.sessions.map(\.note) == ["report", "", ""] && con.screen == .room, "Return keeps an edit")
+
+        // One of each: a coin, an item's price and a minute to go
+        for x in s.shop { s.removeItem(x.id) }; for x in s.sessions { s.delete(x.id) }; s.forgetDeleted()
+        s.upsert(Session(room: 0, start: noon, seconds: 2940)); con.openShop(); await expect(labels().contains("1 coin") && labels().contains("1 coin, open shop") && texts().contains("1 more minute of work to your next coin"), "one coin and one minute, without an s")
+        s.saveItem(ShopItem(name: "Gum", price: 1)); s.saveItem(ShopItem(name: "Tea", price: 2)); await expect(labels().filter { $0 == "1 coin" }.count == 2 && labels().contains("1 more coin for Tea"), "nor on the shelf")
     }
 
     // MARK: A log that can't be read

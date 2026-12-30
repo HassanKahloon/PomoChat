@@ -51,7 +51,7 @@ import SwiftUI
         c.screen = .settings; c.back(); check(c.screen == .lobby, "back from settings")
         c.toggleStats(); check(c.showStats, "stats open"); c.moveWeek(1); check(c.weekOffset == 0, "no weeks from the future"); c.moveWeek(-1); c.moveWeek(-1); c.moveWeek(1); check(c.weekOffset == -1, "a week back")
         c.toggleStats(); c.toggleStats(); check(c.showStats && c.weekOffset == 0, "stats reopen on this week")
-        for (what, go) in [("a room", { c.enter(1) }), ("the rooms", c.lobby), ("the form", { c.openForm() }), ("the shop", c.openShop)] as [(String, () -> Void)] { c.showStats = true; go(); check(!c.showStats, "\(what) closes stats") }
+        for (what, go) in [("a room", { c.enter(1) }), ("the rooms", c.lobby), ("the form", { c.openForm() }), ("the shop", c.openShop), ("a new room", c.newRoom), ("a room's form", { c.editRoom(1) }), ("an item's form", { c.editItem(nil) })] as [(String, () -> Void)] { c.showStats = true; go(); check(!c.showStats, "\(what) closes stats") }
         c.enter(2); c.enter(1); c.enter(2); check(c.screen == .room && c.room == 2 && c.notices.filter { $0.room == 2 && $0.text.hasPrefix("Now entering") }.count == 1, "one hello for each room")
         check(c.themeColor == s.room(2).color, "a room wears its color"); c.openForm(); c.form.room = 3; check(c.themeColor == s.room(3).color, "the form wears the color of its room"); c.lobby(); check(c.themeColor == s.settings.color, "the rest wears yours")
         for i in 0..<100 { c.say("\(i)", room: nil) }; check(c.notices.count == 60 && c.notices.last?.text == "99", "old chatter is dropped")

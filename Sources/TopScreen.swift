@@ -89,11 +89,11 @@ struct PursePage: View {
         let left = store.toNextCoin
         return VStack(spacing: 10) {
             HStack(spacing: 16) { Coin(px: big); Text("\(store.coins)").font(.pixel(Int(big))) }
-                .accessibilityElement().accessibilityLabel("\(store.coins) coins")
+                .accessibilityElement().accessibilityLabel(Fmt.count(store.coins, "coin"))
             HStack(spacing: 2) {
                 ForEach(0..<25, id: \.self) { i in Rectangle().fill(i < (1500 - left) / 60 ? Color(0xFFD23F) : Pal.track).frame(width: 12, height: 12) }
             }.padding(6).box(Pal.paper).accessibilityHidden(true)
-            Text("\(Int((Double(left) / 60).rounded(.up))) more minutes of work to your next coin").lineLimit(1).foregroundStyle(Pal.soft)
+            Text("\(Fmt.count(Int((Double(left) / 60).rounded(.up)), "more minute")) of work to your next coin").lineLimit(1).foregroundStyle(Pal.soft)
         }.padding(.vertical, 6)
     }
 }
