@@ -23,7 +23,7 @@ struct Header<Right: View>: View {
     @ViewBuilder var right: Right
     var body: some View {
         HStack { Text(title).lineLimit(1); Spacer(); right }
-            .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 32).background(Pal.soft)
+            .foregroundStyle(.white).padding(.horizontal, 10).frame(height: 32).background(Pal.head)
     }
 }
 
@@ -34,7 +34,7 @@ struct LobbyPage: View {
         VStack(spacing: 0) {
             Header(title: "Choose a chat room") {
                 Text(store.openRooms.count == 1 ? "1 room" : "\(store.openRooms.count) rooms")
-                Button("+ New") { con.newRoom() }.buttonStyle(TouchButton(fill: Color(0xFFDC5E), height: 26, pad: 8)).accessibilityLabel("New room")
+                Button("+ New") { con.newRoom() }.buttonStyle(TouchButton(fill: Pal.gold, text: Pal.onLight, height: 26, pad: 8)).accessibilityLabel("New room")
             }
             PixelScroll {
                 VStack(spacing: 10) {
@@ -45,7 +45,7 @@ struct LobbyPage: View {
                                 HStack { Text("+ New room").fixedSize(); Spacer(); Mascot(kind: .mushroom); Mascot(kind: .leaf); Mascot(kind: .pill) }
                                 HStack { Text("+ New room").fixedSize(); Spacer(); Mascot(kind: .mushroom) }
                             }
-                        }.buttonStyle(TouchButton(fill: Color(0xFFF6CF), height: 56, pad: 14, stretch: true))
+                        }.buttonStyle(TouchButton(fill: Pal.cream, height: 56, pad: 14, stretch: true))
                     }
                     if !store.closedRooms.isEmpty {
                         Text("Closed rooms").foregroundStyle(Pal.soft).frame(maxWidth: .infinity, alignment: .leading)
@@ -82,7 +82,7 @@ struct RoomCard: View {
                     }
                     Spacer(minLength: 56)
                 }
-            }.buttonStyle(TouchButton(fill: hover ? Color(0xFFF6CF) : Pal.paper, height: 56, pad: 6, stretch: true))
+            }.buttonStyle(TouchButton(fill: hover ? Pal.cream : Pal.paper, height: 56, pad: 6, stretch: true))
             Button("Edit") { con.editRoom(room.id) }.buttonStyle(TouchButton(height: 28, pad: 8)).padding(.trailing, 10)
                 .accessibilityLabel("Edit \(con.roomName(room.id))")
         }.onHover { hover = $0 }
@@ -133,14 +133,14 @@ struct ShopPage: View {
     var body: some View {
         VStack(spacing: 0) {
             Header(title: "Your shop") {
-                Button("+ New") { con.editItem(nil) }.buttonStyle(TouchButton(fill: Color(0xFFDC5E), height: 26, pad: 8)).accessibilityLabel("New item")
+                Button("+ New") { con.editItem(nil) }.buttonStyle(TouchButton(fill: Pal.gold, text: Pal.onLight, height: 26, pad: 8)).accessibilityLabel("New item")
             }
             Page {
                 VStack(spacing: 8) {
                     if store.shelf.isEmpty {
                         VStack(spacing: 12) {
                             Text("List something you'd like to work for,\nand how many coins it costs.").multilineTextAlignment(.center)
-                            Button("+ Add your first item") { con.editItem(nil) }.buttonStyle(TouchButton(fill: Color(0xFFF6CF), height: 40))
+                            Button("+ Add your first item") { con.editItem(nil) }.buttonStyle(TouchButton(fill: Pal.cream, height: 40))
                         }.padding(.vertical, 40)
                     }
                     ForEach(store.shelf) { ItemRow(item: $0) }
@@ -173,7 +173,7 @@ struct ItemRow: View {
                 Text(item.name).lineLimit(1)
                 GeometryReader { g in // how close you are
                     ZStack(alignment: .leading) {
-                        Rectangle().fill(Pal.stripe)
+                        Rectangle().fill(Pal.track)
                         Rectangle().fill(Color(0xFFD23F)).frame(width: g.size.width * min(1, CGFloat(have) / CGFloat(item.price)))
                     }
                 }.frame(height: 8)
@@ -181,7 +181,7 @@ struct ItemRow: View {
             HStack(spacing: 6) { Coin(); Text("\(item.price)") }.fixedSize().accessibilityElement().accessibilityLabel("\(item.price) coins")
             Button("Edit") { con.editItem(item) }.buttonStyle(TouchButton(height: 32, pad: 8)).accessibilityLabel("Edit \(item.name)")
             Button(can ? "Buy" : "\(item.price - store.coins) to go") { con.buy(item) }.disabled(!can)
-                .buttonStyle(TouchButton(fill: can ? Color(0xFFDC5E) : Pal.paper, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(item.price - store.coins) more coins for \(item.name)")
+                .buttonStyle(TouchButton(fill: can ? Pal.gold : Pal.paper, text: can ? Pal.onLight : Pal.ink, height: 32, pad: 6)).fixedSize().accessibilityLabel(can ? "Buy \(item.name)" : "\(item.price - store.coins) more coins for \(item.name)")
         }.padding(.horizontal, 12).frame(height: 56).box(Pal.paper)
     }
 }
@@ -216,7 +216,7 @@ struct EditItemPage: View {
             HStack(spacing: 8) {
                 Button("Back") { con.back() }.buttonStyle(TouchButton(height: 38))
                 if !new { Button("Remove") { store.removeItem(con.draftItem.id); con.back() }.buttonStyle(TouchButton(text: Pal.warn, height: 38)) }
-                Button(new ? "Put in shop" : "Save changes") { save() }.disabled(!ok).buttonStyle(TouchButton(fill: Color(0xFFDC5E), height: 38, stretch: true))
+                Button(new ? "Put in shop" : "Save changes") { save() }.disabled(!ok).buttonStyle(TouchButton(fill: Pal.gold, text: Pal.onLight, height: 38, stretch: true))
             }.frame(maxWidth: 736).padding(.horizontal, 12).padding(.vertical, 8)
         }
         .onAppear { price = "\(con.draftItem.price)" }
@@ -318,7 +318,7 @@ struct TimerFace: View {
                 }.buttonStyle(TouchButton(height: 30, pad: 10)).fixedSize().frame(height: 62)
                 HStack(spacing: 2) {
                     ForEach(0..<25, id: \.self) { i in
-                        Rectangle().fill(Double(i) < part * 25 ? Pal.accent(con.color(con.room)) : Pal.stripe).frame(width: cell, height: 10)
+                        Rectangle().fill(Double(i) < part * 25 ? Pal.edge(con.color(con.room)) : Pal.track).frame(width: cell, height: 10)
                             .overlay(Rectangle().stroke(Pal.soft.opacity(0.4), lineWidth: 0.5))
                     }
                 }.accessibilityHidden(true)
@@ -359,6 +359,7 @@ struct Paper: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     @EnvironmentObject var pad: Pad
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject var draft: Draft
     var body: some View {
         let c = con.color(con.room)
@@ -386,25 +387,26 @@ struct Paper: View {
                     .onChanged { pad.drag(to: $0.location) }
                     .onEnded { _ in pad.lift(); store.draftDoodle = Doodle.encode(pad.grid) })
                 .accessibilityLabel("Doodle area")
-            }.padding(2).frame(width: 424, height: 142).box(Pal.paper, border: Pal.accent(c)).clipShape(PixelBox())
-        }
+            }.padding(2).frame(width: 424, height: 142).box(Pal.paper, border: Pal.edge(c)).clipShape(PixelBox())
+        }.onChange(of: scheme, initial: true) { pad.dark = scheme == .dark }
     }
     func tool(_ name: String, _ t: Pad.Tool) -> some View {
         Button { con.play(.tap); pad.tool = t } label: {
+            let pen = pad.tool == t ? Pal.onLight : Pal.ink   // the picked tool sits on yellow
             Canvas { g, _ in
                 func r(_ x: Int, _ y: Int, _ w: Int, _ h: Int, _ c: Color) { g.fill(Path(CGRect(x: x * 2, y: y * 2, width: w * 2, height: h * 2)), with: .color(c)) }
-                if t == .eraser { r(1, 3, 8, 5, Pal.ink); r(2, 4, 3, 3, Color(0xFB8AFB)); r(5, 4, 3, 3, .white) }
+                if t == .eraser { r(1, 3, 8, 5, pen); r(2, 4, 3, 3, Color(0xFB8AFB)); r(5, 4, 3, 3, .white) }
                 else {
-                    let cols = t == .pen ? Array(repeating: Pal.ink, count: 8) : [0xE62832, 0xE62832, 0xF58C00, 0xF58C00, 0x00A54B, 0x00A54B, 0x006EE6, 0x006EE6].map { Color($0) }
+                    let cols = t == .pen ? Array(repeating: pen, count: 8) : [0xE62832, 0xE62832, 0xF58C00, 0xF58C00, 0x00A54B, 0x00A54B, 0x006EE6, 0x006EE6].map { Color($0) }
                     for i in 0..<8 { r(8 - i, i + 1, 2, 1, cols[i]) }
                 }
             }.frame(width: 20, height: 20).frame(width: 30, height: 24)
-        }.background(PixelBox().fill(pad.tool == t ? Color(0xFFDC5E) : .clear)).help(name).accessibilityLabel(name).accessibilityAddTraits(pad.tool == t ? .isSelected : [])
+        }.background(PixelBox().fill(pad.tool == t ? Pal.gold : .clear)).help(name).accessibilityLabel(name).accessibilityAddTraits(pad.tool == t ? .isSelected : [])
     }
 }
 struct ToolKey: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.background { ZStack { PixelBox().fill(Pal.ink); PixelBox().fill(Pal.paper.opacity(0.8)).padding(2) }.opacity(c.isPressed ? 0.6 : 0.25) }.contentShape(Rectangle())
+        c.label.background { ZStack { PixelBox().fill(Pal.line); PixelBox().fill(Pal.paper.opacity(0.8)).padding(2) }.opacity(c.isPressed ? 0.6 : 0.25) }.contentShape(Rectangle())
     }
 }
 
@@ -416,7 +418,7 @@ struct Field: View {
     var body: some View {
         TextField(hint, text: $text).accessibilityLabel(label.isEmpty ? hint : label).textFieldStyle(.plain).focused($on).onSubmit(submit).onAppear { if ready { DispatchQueue.main.async { on = true } } }
             .onChange(of: text) { _, v in if v.count > limit { text = String(v.prefix(limit)) } }
-            .padding(.horizontal, 10).frame(height: 32).box(on ? Color(0xFFF6CF) : Pal.paper)
+            .padding(.horizontal, 10).frame(height: 32).box(on ? Pal.cream : Pal.paper)
     }
 }
 
@@ -440,11 +442,11 @@ struct FormPage: View {
                                     ForEach(store.settings.rooms.filter { !$0.closed || $0.id == f.room }) { r in
                                         Button { con.play(.tap); con.form.room = r.id; roomsOpen = false } label: {
                                             HStack(spacing: 8) { Mascot(kind: r.mascot, px: 1).padding(1).box(Pal.accent(r.color), steps: 1); Text(con.roomName(r.id)).lineLimit(1); Spacer(minLength: 0) }
-                                        }.buttonStyle(TouchButton(fill: r.id == f.room ? Color(0xFFF6CF) : Pal.paper, pad: 8, stretch: true))
+                                        }.buttonStyle(TouchButton(fill: r.id == f.room ? Pal.cream : Pal.paper, pad: 8, stretch: true))
                                     }
                                 }.padding(.bottom, 2)
                             }.font(.pixel()).foregroundStyle(Pal.ink).padding(10)
-                                .frame(width: 270, height: min(300, CGFloat(store.openRooms.count + 1) * 38 + 20)).background(Pal.screen)
+                                .frame(width: 270, height: min(300, CGFloat(store.openRooms.count + 1) * 38 + 20)).background(Pal.screen).preferredColorScheme(store.settings.dark ? .dark : .light)
                         }
                     Spacer()
                 }
@@ -452,7 +454,7 @@ struct FormPage: View {
                     Button("◀") { move(-1) }.accessibilityLabel("Previous day")
                     Button { picking = true } label: { Text(Fmt.day(f.day)).frame(width: 150) }
                         .popover(isPresented: $picking) {
-                            DatePicker("Day", selection: $con.form.day, in: ...Date(), displayedComponents: .date).datePickerStyle(.graphical).labelsHidden().padding()
+                            DatePicker("Day", selection: $con.form.day, in: ...Date(), displayedComponents: .date).datePickerStyle(.graphical).labelsHidden().padding().preferredColorScheme(store.settings.dark ? .dark : .light)
                         }
                     Button("▶") { move(1) }.disabled(Calendar.current.isDateInToday(f.day)).accessibilityLabel("Next day")
                     Spacer()
@@ -528,15 +530,20 @@ struct SettingsPage: View {
         }
     }
     var you: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {   // everything fits at the default window size
             HStack { Text("Name").frame(width: 78, alignment: .leading); Field(text: $store.settings.name, hint: "Your name", limit: 12) }
             Text("App color")
-            SwatchGrid(picked: store.settings.color, height: 34) { con.play(.tap); store.settings.color = $0 }
+            SwatchGrid(picked: store.settings.color, height: 24) { con.play(.tap); store.settings.color = $0 }
             Text("Rooms have their own colors. Change them with Edit.").foregroundStyle(Pal.soft).lineLimit(1)
             HStack(spacing: 8) {
                 Button(store.settings.dance ? "✓ Dancing" : "Dancing off") { con.play(.tap); store.settings.dance.toggle() }
                 Button(store.settings.sound ? "✓ Sound" : "Sound off") { store.settings.sound.toggle(); con.play(.tap) }
-            }.buttonStyle(TouchButton(height: 38, stretch: true)).padding(.top, 8)
+            }.buttonStyle(TouchButton(height: 34, stretch: true))
+            HStack(spacing: 8) {
+                Button(store.settings.dark ? "✓ Dark mode" : "Dark mode off") { con.play(.tap); store.settings.dark.toggle() }
+                Button(store.settings.shades ? "✓ Sunglasses" : "Sunglasses off") { con.play(.tap); store.settings.shades.toggle() }
+                    .disabled(!store.settings.dark).help("Everyone wears them in dark mode")
+            }.buttonStyle(TouchButton(height: 34, stretch: true))
         }
     }
     var timer: some View {

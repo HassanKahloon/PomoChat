@@ -9,27 +9,25 @@ import ApplicationServices
     static var win: NSWindow? { NSApp.windows.first { $0.styleMask.contains(.titled) } }
 
     struct Item: Sendable { let role: NSAccessibility.Role, sub: String, label: String, frame: CGRect }
-    /// Asks the way VoiceOver does, off the main thread because the app has to answer.
-    static func items(_ w: NSWindow) async -> [Item] {
+    /// Asks the way VoiceOver does. On the main thread, where macOS answers it too: colors that differ in dark mode can't be worked out anywhere else.
+    static func items(_ w: NSWindow) -> [Item] {
         let top = NSScreen.screens[0].frame.height, at = CGPoint(x: w.frame.minX, y: top - w.frame.maxY)
-        return await Task.detached { () -> [Item] in
-            func get(_ e: AXUIElement, _ k: String) -> AnyObject? { var v: AnyObject?; return AXUIElementCopyAttributeValue(e, k as CFString, &v) == .success ? v : nil }
-            var out: [Item] = []
-            func walk(_ e: AXUIElement, _ depth: Int, _ clip: CGRect) {
-                guard depth < 60, out.count < 4000 else { return }
-                var p = CGPoint.zero, z = CGSize.zero
-                if let v = get(e, "AXPosition") { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
-                if let v = get(e, "AXSize") { AXValueGetValue(v as! AXValue, .cgSize, &z) }
-                let label = [get(e, "AXDescription"), get(e, "AXTitle"), get(e, "AXRole") as? String == "AXTextField" ? get(e, "AXPlaceholderValue") : nil].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
-                // What a scroll area hides isn't on screen, so only measure what shows.
-                let role = get(e, "AXRole") as? String ?? "", full = CGRect(x: p.x - at.x, y: p.y - at.y, width: z.width, height: z.height)
-                let seen = depth == 0 ? full : CGRect(x: full.minX, y: max(full.minY, clip.minY), width: full.width, height: max(0, min(full.maxY, clip.maxY) - max(full.minY, clip.minY)))
-                out.append(Item(role: .init(rawValue: get(e, "AXRole") as? String ?? ""), sub: get(e, "AXSubrole") as? String ?? "", label: label, frame: seen))
-                for c in get(e, "AXChildren") as? [AXUIElement] ?? [] { walk(c, depth + 1, role == "AXScrollArea" ? full : clip) }
-            }
-            for x in get(AXUIElementCreateApplication(getpid()), "AXWindows") as? [AXUIElement] ?? [] { walk(x, 0, .infinite) }
-            return out
-        }.value
+        func get(_ e: AXUIElement, _ k: String) -> AnyObject? { var v: AnyObject?; return AXUIElementCopyAttributeValue(e, k as CFString, &v) == .success ? v : nil }
+        var out: [Item] = []
+        func walk(_ e: AXUIElement, _ depth: Int, _ clip: CGRect) {
+            guard depth < 60, out.count < 4000 else { return }
+            var p = CGPoint.zero, z = CGSize.zero
+            if let v = get(e, "AXPosition") { AXValueGetValue(v as! AXValue, .cgPoint, &p) }
+            if let v = get(e, "AXSize") { AXValueGetValue(v as! AXValue, .cgSize, &z) }
+            let label = [get(e, "AXDescription"), get(e, "AXTitle"), get(e, "AXRole") as? String == "AXTextField" ? get(e, "AXPlaceholderValue") : nil].compactMap { $0 as? String }.first { !$0.isEmpty } ?? ""
+            // What a scroll area hides isn't on screen, so only measure what shows.
+            let role = get(e, "AXRole") as? String ?? "", full = CGRect(x: p.x - at.x, y: p.y - at.y, width: z.width, height: z.height)
+            let seen = depth == 0 ? full : CGRect(x: full.minX, y: max(full.minY, clip.minY), width: full.width, height: max(0, min(full.maxY, clip.maxY) - max(full.minY, clip.minY)))
+            out.append(Item(role: .init(rawValue: get(e, "AXRole") as? String ?? ""), sub: get(e, "AXSubrole") as? String ?? "", label: label, frame: seen))
+            for c in get(e, "AXChildren") as? [AXUIElement] ?? [] { walk(c, depth + 1, role == "AXScrollArea" ? full : clip) }
+        }
+        for x in get(AXUIElementCreateApplication(getpid()), "AXWindows") as? [AXUIElement] ?? [] { walk(x, 0, .infinite) }
+        return out
     }
 
     static func screens(_ con: Console) -> [(String, () -> Void)] {
@@ -57,13 +55,17 @@ import ApplicationServices
     }
 
     static func layout(_ con: Console, _ w: NSWindow, _ env: [String: String]) async {
-        let out = env["SHOTS"], v = w.contentView!
+        let out = env["SHOTS"], v = w.contentView!, dark = env["NAME"] == "dark"
+        if dark { // switched on while running, so anything that doesn't redraw shows up
+            con.lobby(); try? await Task.sleep(for: .seconds(0.3)); con.store.settings.dark = true; try? await Task.sleep(for: .seconds(0.5))
+            check(w.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, "the window went dark")
+        }
         for sz in (env["SIZES"] ?? "640x754").split(separator: ",").map({ $0.split(separator: "x").map { CGFloat(Double($0)!) } }) {
             w.setContentSize(NSSize(width: sz[0], height: sz[1]))
             var shots: [NSBitmapImageRep] = []
             for (name, show) in screens(con) {
                 show(); try? await Task.sleep(for: .seconds(name == "running" ? 1.6 : 0.3))
-                let b = v.bounds, at = "\(Int(sz[0]))x\(Int(sz[1])) \(name)", all = await items(w)
+                let b = v.bounds, at = "\(Int(sz[0]))x\(Int(sz[1])) \(name)", all = items(w)
                 let ctl = all.filter { [.button, .textField, .checkBox, .popUpButton].contains($0.role) && $0.frame.height > 0 && !$0.sub.contains("Page") }
                 check(ctl.count >= 6, "\(at): only \(ctl.count) controls found")
                 for c in ctl {
@@ -81,10 +83,20 @@ import ApplicationServices
                 } }
                 if out != nil, let r = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(b.width), pixelsHigh: Int(b.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) {
                     v.cacheDisplay(in: b, to: r); shots.append(r)
+                    let l = glow(r); check(dark ? l < 0.4 : l > 0.4, "\(at): brightness \(l) is wrong for \(dark ? "dark" : "light") mode")
                 }
             }
             if let out { sheet(shots, "\(out)/\(env["NAME"] ?? "")-\(Int(sz[0]))x\(Int(sz[1])).png") }
         }
+    }
+    /// Average brightness, 0 to 1, from a grid of samples.
+    static func glow(_ r: NSBitmapImageRep) -> Double {
+        var sum = 0.0, n = 0.0
+        for y in stride(from: 3, to: r.pixelsHigh, by: 9) { for x in stride(from: 3, to: r.pixelsWide, by: 9) {
+            guard let c = r.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            sum += 0.3 * c.redComponent + 0.59 * c.greenComponent + 0.11 * c.blueComponent; n += 1
+        } }
+        return sum / max(1, n)
     }
     static func sheet(_ shots: [NSBitmapImageRep], _ path: String) {
         guard let f = shots.first else { return }

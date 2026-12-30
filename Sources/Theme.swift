@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import AVFoundation
 
 extension Color {
@@ -11,21 +12,47 @@ extension Font {
     static func pixel(_ px: Int = 2) -> Font { .custom("PomoPixel-Regular", fixedSize: CGFloat(px * 10)) }
 }
 
+extension Color {
+    /// One color for light mode and one for dark. It follows whichever the view is shown in.
+    init(_ light: UInt32, dark: UInt32) {
+        func ns(_ h: UInt32) -> NSColor { NSColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1) }
+        let l = ns(light), d = ns(dark)
+        self.init(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? d : l })
+    }
+}
+private struct ShadesKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// Whether everyone is wearing sunglasses.
+    var shades: Bool { get { self[ShadesKey.self] } set { self[ShadesKey.self] = newValue } }
+}
+
 enum Pal {
-    static let ink = Color(0x2C3440), paper = Color(0xFBFCFD), screen = Color(0xE3E9EF), stripe = Color(0xD5DDE6)
-    static let rule = Color(0xCFE0EE), notice = Color(0x2A2A32), noticeText = Color(0xFFDC5E), soft = Color(0x5B6877)
-    static let warn = Color(0xB3261E)
+    // Text, and what it sits on
+    static let ink = Color(0x2C3440, dark: 0xE8EDF4), soft = Color(0x5B6877, dark: 0xA3B1C2), warn = Color(0xB3261E, dark: 0xFF8A80)
+    static let paper = Color(0xFBFCFD, dark: 0x262D38), cream = Color(0xFFF6CF, dark: 0x433E2C)
+    static let onInk = Color(0xFFFFFF, dark: 0x171C24)
+    // Backgrounds and lines
+    static let screen = Color(0xE3E9EF, dark: 0x171C24), stripe = Color(0xD5DDE6, dark: 0x1D232D), rule = Color(0xCFE0EE, dark: 0x35404F)
+    static let line = Color(0x2C3440, dark: 0x8696AB), track = Color(0xD5DDE6, dark: 0x3A4554), shadow = Color(0x2C3440, dark: 0x000000)
+    static let bar = Color(0x2C3440, dark: 0x0E1218), head = Color(0x5B6877, dark: 0x3A4656), notice = Color(0x2A2A32, dark: 0x0E1218)
+    // The same in both
+    static let gold = Color(0xFFDC5E), noticeText = gold, alarm = Color(0xB3261E), onLight = Color(0x2C3440)
 
     static let swatches: [UInt32] = [0x61829A, 0xBA4900, 0xFB0018, 0xFB8AFB, 0xFB9200, 0xF3E300, 0xAAFB00, 0x00FB00,
                                      0x00A238, 0x49DB8A, 0x30BAF3, 0x0059F3, 0x000092, 0x8A00D3, 0xD300EB, 0xFB0092]
     static let swatchNames = ["Slate", "Brown", "Red", "Pink", "Orange", "Yellow", "Lime", "Green",
                               "Forest", "Mint", "Sky", "Blue", "Navy", "Purple", "Magenta", "Hot pink"]
     static func accent(_ i: Int) -> Color { Color(swatches[clamp(i, swatches.count)]) }
+    /// For thin borders and chart bars. Colors that would vanish on a dark page get a lighter stand-in there.
+    static func edge(_ i: Int) -> Color {
+        let i = clamp(i, swatches.count)
+        return Color(swatches[i], dark: [1: 0xD9641A, 11: 0x4585FF, 12: 0x6A6AE8, 13: 0xAE52EE][i] ?? swatches[i])
+    }
     static func onAccent(_ i: Int) -> Color {
         let h = swatches[clamp(i, swatches.count)]
         func lin(_ v: UInt32) -> Double { let c = Double(v & 255) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
         let l = 0.2126 * lin(h >> 16) + 0.7152 * lin(h >> 8) + 0.0722 * lin(h)
-        return l > 0.2 ? ink : .white
+        return l > 0.2 ? onLight : .white
     }
 
     static func clamp(_ i: Int, _ n: Int) -> Int { min(max(0, i), n - 1) }
@@ -51,7 +78,7 @@ struct PixelBox: Shape {
     }
 }
 extension View {
-    func box(_ fill: Color, border: Color = Pal.ink, steps: Int = 2) -> some View {
+    func box(_ fill: Color, border: Color = Pal.line, steps: Int = 2) -> some View {
         background { ZStack { PixelBox(steps: steps).fill(border); PixelBox(steps: steps).fill(fill).padding(2) } }
     }
 }
@@ -75,7 +102,7 @@ struct TouchButton: ButtonStyle {
             .padding(.horizontal, pad).frame(maxWidth: stretch ? .infinity : nil).frame(height: height - 2)
             .box(fill)
             .offset(y: c.isPressed ? 2 : 0)
-            .background(alignment: .bottom) { PixelBox().fill(Pal.ink.opacity(0.35)).offset(y: 2) }
+            .background(alignment: .bottom) { PixelBox().fill(Pal.shadow.opacity(0.35)).offset(y: 2) }
             .opacity(on ? 1 : 0.4).contentShape(Rectangle())
     }
 }
@@ -86,7 +113,7 @@ struct Coin: View {
     var body: some View {
         Canvas { c, _ in
             for (y, r) in Self.art.enumerated() { for (x, ch) in r.enumerated() where ch != "." {
-                let col = ch == "k" ? Pal.ink : ch == "y" ? Color(0xFFD23F) : ch == "Y" ? Color(0xE5A01E) : Color(0xFFF6CF)
+                let col = ch == "k" ? Pal.onLight : ch == "y" ? Color(0xFFD23F) : ch == "Y" ? Color(0xE5A01E) : Color(0xFFF6CF)
                 c.fill(Path(CGRect(x: CGFloat(x) * px, y: CGFloat(y) * px, width: px, height: px)), with: .color(col))
             } }
         }.frame(width: 8 * px, height: 8 * px).accessibilityHidden(true)
@@ -114,6 +141,7 @@ struct SwatchGrid: View {
 enum Doodle {
     static let w = 208, h = 56
     static let colors: [(UInt8, UInt8, UInt8)] = [(0, 0, 0), (44, 52, 64), (230, 40, 50), (245, 140, 0), (215, 185, 0), (0, 165, 75), (0, 110, 230), (150, 40, 210)]
+    static let chalk: (UInt8, UInt8, UInt8) = (232, 237, 244)   // how the plain pen shows in dark mode. Saved as the same pen.
 
     static func encode(_ g: [UInt8]) -> String? {
         guard g.contains(where: { $0 != 0 }) else { return nil }
@@ -132,7 +160,7 @@ enum Doodle {
         }
         return Array((g + Array(repeating: 0, count: max(0, w * h - g.count))).prefix(w * h))
     }
-    static func image(_ g: [UInt8], trim: Bool = false) -> CGImage? {
+    static func image(_ g: [UInt8], trim: Bool = false, dark: Bool = false) -> CGImage? {
         var a = 0, b = h
         if trim {
             let used = (0..<h).filter { y in g[(y * w)..<((y + 1) * w)].contains { $0 != 0 } }
@@ -141,7 +169,7 @@ enum Doodle {
         }
         var px: [UInt8] = []; px.reserveCapacity(w * (b - a) * 4)
         for v in g[(a * w)..<(b * w)] {
-            let c = colors[min(Int(v), colors.count - 1)]
+            let c = dark && v == 1 ? chalk : colors[min(Int(v), colors.count - 1)]
             px += v == 0 ? [0, 0, 0, 0] : [c.0, c.1, c.2, 255]
         }
         guard let p = CGDataProvider(data: Data(px) as CFData) else { return nil }
@@ -151,10 +179,11 @@ enum Doodle {
     }
     @MainActor private static var cache: [String: CGImage] = [:]
     @MainActor static func dropCache() { cache.removeAll() }
-    @MainActor static func cached(_ s: String) -> CGImage? {
-        if let i = cache[s] { return i }
+    @MainActor static func cached(_ s: String, dark: Bool) -> CGImage? {
+        let key = (dark ? "d" : "l") + s
+        if let i = cache[key] { return i }
         if cache.count > 200 { cache.removeAll() }
-        let i = image(decode(s), trim: true); cache[s] = i; return i
+        let i = image(decode(s), trim: true, dark: dark); cache[key] = i; return i
     }
 }
 
@@ -163,18 +192,19 @@ enum Doodle {
     @Published private(set) var image: CGImage?
     @Published var tool = Tool.pen
     @Published var fat = false
+    var dark = false { didSet { if dark != oldValue { image = Doodle.image(grid, dark: dark) } } }
     private(set) var grid = [UInt8](repeating: 0, count: Doodle.w * Doodle.h)
     private var last: (Int, Int)?
     private var step = 0
 
-    func load(_ s: String?) { grid = Doodle.decode(s); image = Doodle.image(grid) }
+    func load(_ s: String?) { grid = Doodle.decode(s); image = Doodle.image(grid, dark: dark) }
     func clear() { load(nil) }
     func drag(to p: CGPoint) {
         let x = Int((p.x / 2).rounded(.down)), y = Int((p.y / 2).rounded(.down))
         let (x0, y0) = last ?? (x, y)
         let n = max(abs(x - x0), abs(y - y0), 1)
         for i in 0...n { stamp(x0 + (x - x0) * i / n, y0 + (y - y0) * i / n) }
-        last = (x, y); image = Doodle.image(grid)
+        last = (x, y); image = Doodle.image(grid, dark: dark)
     }
     func lift() { last = nil }
     private func stamp(_ x: Int, _ y: Int) {

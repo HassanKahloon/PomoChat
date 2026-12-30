@@ -12,6 +12,7 @@ A cute study timer for your Mac. Pick a chat room, press Start, and a crew of ti
 - **Log past work.** Forgot to start the timer? Add it afterwards.
 - **Coins and a shop.** Every 25 minutes of work earns a coin. Fill the shop with your own rewards, at your own prices.
 - **Stats.** See your week in your rooms' colors, plus your streak and all-time total.
+- **Dark mode.** Every page goes dark, and the whole cast puts on sunglasses. Both have a switch in Settings.
 - **Menu bar timer.** The time left is always in view, even with the window closed.
 
 | Rooms | Stats | Shop |

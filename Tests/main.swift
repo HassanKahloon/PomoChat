@@ -62,6 +62,8 @@ import Foundation
     check(u.saveError == nil && u.sessions.count == 2 && u.settings.name == "Ann" && u.settings.focusMin == 50 && u.settings.goalMin == 90 && u.draftNote == "d", "v1 values survive")
     check(u.settings.rooms.map(\.name) == ["W", "S", "P", "L", "Room 10"] && u.room(2).name == "P", "v1 rooms survive")
     check(FileManager.default.fileExists(atPath: v1.appendingPathComponent("log-before-v3.json").path), "v1 backup kept")
+    check(!u.settings.dark && u.settings.shades, "older logs open in light mode, sunglasses ready")
+    u.settings.dark = true; u.settings.shades = false
     u.save(); let u2 = Store(directory: v1, now: { t }); check(u2.settings == u.settings && u2.sessions == u.sessions, "v2 round trip")
     let old = try! String(contentsOf: v1.appendingPathComponent("log.json"), encoding: .utf8)
     check(old.contains("\"version\":3"), "upgrade saved right away")

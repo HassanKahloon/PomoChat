@@ -28,12 +28,12 @@ struct TopScreen: View {
                     Button("Undo") { store.undoDelete(); con.play(.send) }.buttonStyle(TouchButton(height: 28))
                 }.foregroundStyle(.white).padding(.horizontal, 12).frame(height: 44).background(Pal.notice)
             } else if let e = store.saveError {
-                Text(e).multilineTextAlignment(.center).foregroundStyle(.white).padding(6).frame(maxWidth: .infinity, minHeight: 36).background(Pal.warn)
+                Text(e).multilineTextAlignment(.center).foregroundStyle(.white).padding(6).frame(maxWidth: .infinity, minHeight: 36).background(Pal.alarm)
             } else if let e = store.loadNote {
                 HStack {
                     Text(e).fixedSize(horizontal: false, vertical: true); Spacer()
                     Button("OK") { store.dismissNote() }.buttonStyle(TouchButton(height: 28))
-                }.foregroundStyle(.white).padding(.horizontal, 12).frame(minHeight: 44).background(Pal.warn)
+                }.foregroundStyle(.white).padding(.horizontal, 12).frame(minHeight: 44).background(Pal.alarm)
             }
             if let p = con.party { Confetti(began: p).id(p) }
         }
@@ -54,7 +54,7 @@ struct TitlePage: View {
             Text("PomoChat").font(.pixel(big))
             Text(today == 0 ? "Hi \(store.settings.name)! Pick a room." : "\(Fmt.dur(today)) today, goal is \(Fmt.dur(goal))").lineLimit(1)
             HStack(spacing: 2) {
-                ForEach(Array(cells(goal).enumerated()), id: \.offset) { _, c in Rectangle().fill(c.map { Pal.accent($0) } ?? Pal.stripe).frame(width: 16, height: 14) }
+                ForEach(Array(cells(goal).enumerated()), id: \.offset) { _, c in Rectangle().fill(c.map { Pal.edge($0) } ?? Pal.track).frame(width: 16, height: 14) }
             }.padding(6).box(Pal.paper)
                 .accessibilityElement().accessibilityLabel("Daily goal, \(min(100, today * 100 / goal)) percent")
             if friends, con.stageMode != .dance {
@@ -91,7 +91,7 @@ struct PursePage: View {
             HStack(spacing: 16) { Coin(px: big); Text("\(store.coins)").font(.pixel(Int(big))) }
                 .accessibilityElement().accessibilityLabel("\(store.coins) coins")
             HStack(spacing: 2) {
-                ForEach(0..<25, id: \.self) { i in Rectangle().fill(i < (1500 - left) / 60 ? Color(0xFFD23F) : Pal.stripe).frame(width: 12, height: 12) }
+                ForEach(0..<25, id: \.self) { i in Rectangle().fill(i < (1500 - left) / 60 ? Color(0xFFD23F) : Pal.track).frame(width: 12, height: 12) }
             }.padding(6).box(Pal.paper).accessibilityHidden(true)
             Text("\(Int((Double(left) / 60).rounded(.up))) more minutes of work to your next coin").lineLimit(1).foregroundStyle(Pal.soft)
         }.padding(.vertical, 6)
@@ -134,7 +134,7 @@ struct LogPage: View {
         .onChange(of: con.room) { limit = 100 }
     }
     func tick(_ e: Entry) -> Color {
-        switch e { case .msg(let s): return Pal.accent(con.color(s.room)); case .notice(let n): return n.who == nil ? Pal.notice : Color(0xF0437A); case .day: return Pal.notice }
+        switch e { case .msg(let s): return Pal.edge(con.color(s.room)); case .notice(let n): return n.who == nil ? Pal.notice : Color(0xF0437A); case .day: return Pal.notice }
     }
     @ViewBuilder func row(_ e: Entry) -> some View {
         switch e {
@@ -160,6 +160,7 @@ struct LogPage: View {
 
 struct MessageRow: View {
     let s: Session
+    @Environment(\.colorScheme) private var scheme
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     @State private var hover = false
@@ -174,12 +175,12 @@ struct MessageRow: View {
                     Text(hover ? "Edit" : "\(Fmt.time(s.start)) – \(Fmt.time(s.end))").fixedSize().foregroundStyle(Pal.soft).padding(.trailing, 10)
                 }
                 if !s.note.isEmpty { Text(s.note).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 10).padding(.vertical, 6) }
-                if let d = s.doodle, let img = Doodle.cached(d) {
+                if let d = s.doodle, let img = Doodle.cached(d, dark: scheme == .dark) {
                     Image(decorative: img, scale: 0.5).interpolation(.none).padding(.horizontal, 10).padding(.vertical, 6)
                 }
             }
             .padding(2).frame(maxWidth: .infinity, alignment: .leading)
-            .box(Pal.paper, border: hover ? Pal.ink : Pal.accent(c)).clipShape(PixelBox()).contentShape(Rectangle())
+            .box(Pal.paper, border: hover ? Pal.ink : Pal.edge(c)).clipShape(PixelBox()).contentShape(Rectangle())
         }
         .buttonStyle(.plain).onHover { hover = $0 }
         .accessibilityHint("Edit this session")
@@ -217,7 +218,7 @@ struct StatsPage: View {
                                 DayBar(parts: parts(days[i]), height: totals[i] == 0 ? 2 : max(8, CGFloat(totals[i]) / CGFloat(peak) * (g.size.height - 74)))
                                     .frame(width: min(56, max(20, (g.size.width / 7 * 0.55 / 2).rounded() * 2)))
                                 Text(cal.veryShortWeekdaySymbols[cal.component(.weekday, from: days[i]) - 1])
-                                    .foregroundStyle(cal.isDateInToday(days[i]) ? .white : Pal.ink).frame(width: 24, height: 22)
+                                    .foregroundStyle(cal.isDateInToday(days[i]) ? Pal.onInk : Pal.ink).frame(width: 24, height: 22)
                                     .background(cal.isDateInToday(days[i]) ? Pal.ink : .clear)
                             }
                             .frame(width: (g.size.width - 16) / 7).frame(maxHeight: .infinity).contentShape(Rectangle())
@@ -235,13 +236,13 @@ struct StatsPage: View {
                         VStack(spacing: 4) {
                             ForEach(rows, id: \.0.id) { r, t in
                                 HStack(spacing: 8) {
-                                    Color.clear.frame(width: 14, height: 14).box(Pal.accent(r.color), steps: 1)
+                                    Color.clear.frame(width: 14, height: 14).box(Pal.edge(r.color), steps: 1)
                                     Text(con.roomName(r.id)).lineLimit(1); Spacer(minLength: 4); Text(Fmt.dur(t)).fixedSize()
                                 }.frame(height: 22)
                             }
                         }
                     }.frame(maxHeight: .infinity)
-                    Rectangle().fill(Pal.stripe).frame(height: 2)
+                    Rectangle().fill(Pal.track).frame(height: 2)
                     HStack { Text("Streak"); Spacer(); Text(store.streak == 1 ? "1 day" : "\(store.streak) days") }
                     HStack { Text("All time"); Spacer(); Text(Fmt.dur(store.allTime)) }
                 }.padding(12).frame(width: 236).frame(maxHeight: .infinity).box(Pal.paper)
@@ -261,13 +262,13 @@ struct DayBar: View {
     let height: CGFloat
     var body: some View {
         Canvas { c, s in
-            c.fill(Path(CGRect(origin: .zero, size: s)), with: .color(Pal.ink))
+            c.fill(Path(CGRect(origin: .zero, size: s)), with: .color(Pal.line))
             let all = max(1, parts.reduce(0) { $0 + $1.seconds })
             var done = 0, low = s.height
             for p in parts {
                 done += p.seconds
                 let top = s.height - (s.height * CGFloat(done) / CGFloat(all) / 2).rounded() * 2
-                if low - top > 2 { c.fill(Path(CGRect(x: 2, y: top + 2, width: s.width - 4, height: low - top - 2)), with: .color(Pal.accent(p.color))) }
+                if low - top > 2 { c.fill(Path(CGRect(x: 2, y: top + 2, width: s.width - 4, height: low - top - 2)), with: .color(Pal.edge(p.color))) }
                 low = top
             }
         }.frame(height: (height / 2).rounded() * 2)

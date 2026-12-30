@@ -1,11 +1,14 @@
 import SwiftUI
 
+/// Classic is the pair the leaf puts on in its own dance. Dark is what everyone wears in dark mode, when the leaf's becomes gold.
+enum Glasses { case none, classic, dark, gold }
+
 /// Turns sprite rows into outlined images with a face, and remembers them.
 @MainActor enum Art {
     struct Body { let foot: Int, left: Int, right: Int }  // measured from the pixels, in the 18x18 outlined frame
     private static var images: [String: CGImage] = [:]
     private static var bodies: [Kind: Body] = [:]
-    private static let ink: UInt32 = 0x2C3440
+    static let ink: UInt32 = 0x2C3440, pale: UInt32 = 0x8696AB   // outlines, on light and on dark
 
     static func face(_ m: Mood) -> [String] {
         switch m {
@@ -25,23 +28,29 @@ import SwiftUI
         let left = band.compactMap { $0.firstIndex { $0 != "." } }.min() ?? 4, right = band.compactMap { $0.lastIndex { $0 != "." } }.max() ?? 11
         let b = Body(foot: foot, left: left + 1, right: right + 2); bodies[k] = b; return b
     }
-    static func image(_ k: Kind, _ m: Mood, shades: Bool = false) -> CGImage {
-        let key = "\(k)\(m)\(shades)"
+    static func image(_ k: Kind, _ m: Mood, glasses: Glasses = .none, dark: Bool = false) -> CGImage {
+        let key = "\(k)\(m)\(glasses)\(dark)"
         if let i = images[key] { return i }
         let art = Sprites.art[k]!
         var g = [[UInt32?]](repeating: Array(repeating: nil, count: 18), count: 18)
         for (y, r) in art.rows.enumerated() { for (x, c) in r.enumerated() { g[y + 1][x + 1] = Sprites.colors[c] } }
         let solid = g.map { $0.map { $0 != nil } }
         for y in 0..<18 { for x in 0..<18 where !solid[y][x] {
-            if [(0, 1), (0, -1), (1, 0), (-1, 0)].contains(where: { (0..<18).contains(y + $0.0) && (0..<18).contains(x + $0.1) && solid[y + $0.0][x + $0.1] }) { g[y][x] = ink }
+            if [(0, 1), (0, -1), (1, 0), (-1, 0)].contains(where: { (0..<18).contains(y + $0.0) && (0..<18).contains(x + $0.1) && solid[y + $0.0][x + $0.1] }) { g[y][x] = dark ? pale : ink }
         } }
         func put(_ rows: [String], _ x0: Int, _ y0: Int) {
             for (y, r) in rows.enumerated() { for (x, c) in r.enumerated() where (0..<18).contains(x + x0) && (0..<18).contains(y + y0) {
                 if c == "k" { g[y + y0][x + x0] = 0x2A1B1E } else if c == "b" { g[y + y0][x + x0] = 0xFF8C8C } else if c == "w" { g[y + y0][x + x0] = 0xFFFFFF }
+                else if c == "s" { g[y + y0][x + x0] = 0x9FB4CC } else if c == "y" { g[y + y0][x + x0] = 0xFFC93C }
             } }
         }
         put(face(m), art.fx + 1, art.fy + 1)
-        if shades { put(["kkkkkkkkkk", ".kwkk.kwkk", ".kkkk.kkkk"], art.fx, art.fy) }
+        switch glasses {
+        case .none: break
+        case .classic: put(["kkkkkkkkkk", ".kwkk.kwkk", ".kkkk.kkkk"], art.fx, art.fy)
+        case .dark: put(["kkkkkkkkkk", ".skkk.skkk", ".kkkk.kkkk"], art.fx, art.fy)
+        case .gold: put(["yyyyyyyyyy", ".ykky.ykky", ".yyyy.yyyy"], art.fx, art.fy)
+        }
         var px: [UInt8] = []
         for r in g { for v in r { if let v { px += [UInt8(v >> 16), UInt8(v >> 8 & 255), UInt8(v & 255), 255] } else { px += [0, 0, 0, 0] } } }
         let i = CGImage(width: 18, height: 18, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 72, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -55,8 +64,10 @@ struct Mascot: View {
     let kind: Kind
     var mood = Mood.awake
     var px: CGFloat = 2
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.shades) private var shades
     var body: some View {
-        Image(decorative: Art.image(kind, mood), scale: 1).interpolation(.none).resizable().frame(width: 18 * px, height: 18 * px)
+        Image(decorative: Art.image(kind, mood, glasses: shades ? .dark : .none, dark: scheme == .dark), scale: 1).interpolation(.none).resizable().frame(width: 18 * px, height: 18 * px)
     }
 }
 
@@ -68,9 +79,11 @@ struct Stage: View {
     @EnvironmentObject var con: Console
     @EnvironmentObject var store: Store
     @Environment(\.accessibilityReduceMotion) private var still
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.shades) private var shades
     static func height(_ m: StageMode, _ px: CGFloat) -> CGFloat { ((m == .dance ? 164 : 92) * px / 3).rounded() }
     var body: some View {
-        StageHost(mode: mode, hero: hero, began: con.stageBegan, moving: store.settings.dance && !still, px: px) { con.play(.boing) }
+        StageHost(mode: mode, hero: hero, began: con.stageBegan, moving: store.settings.dance && !still, px: px, dark: scheme == .dark, shades: shades) { con.play(.boing) }
             .frame(maxWidth: .infinity).frame(height: Stage.height(mode, px))
             .accessibilityElement().accessibilityLabel(mode == .dance ? "The fruits are dancing" : mode == .nap ? "The fruits are napping" : "The fruits are hanging out")
     }
@@ -78,11 +91,12 @@ struct Stage: View {
 
 /// A plain AppKit view, because animating inside SwiftUI re-evaluates the whole window every frame.
 private struct StageHost: NSViewRepresentable {
-    let mode: StageMode, hero: Kind, began: Date, moving: Bool, px: CGFloat, onPoke: () -> Void
+    let mode: StageMode, hero: Kind, began: Date, moving: Bool, px: CGFloat, dark: Bool, shades: Bool, onPoke: () -> Void
     func makeNSView(context: Context) -> StageView { StageView() }
     func updateNSView(_ v: StageView, context: Context) {
         v.onPoke = onPoke
         if v.zoom != px / 3 { v.zoom = px / 3; v.needsDisplay = true }
+        if v.dark != dark || v.shades != shades { v.dark = dark; v.shades = shades; v.needsDisplay = true }
         guard v.mode != mode || v.hero != hero || v.began != began || v.moving != moving || !v.started else { return }
         v.mode = mode; v.hero = hero; v.began = began; v.moving = moving; v.restart()
     }
@@ -93,6 +107,7 @@ final class StageView: NSView {
     var mode = StageMode.idle, hero = Kind.tomato, began = Date(), moving = true
     var onPoke: () -> Void = {}
     var zoom: CGFloat = 1
+    var dark = false, shades = false
     fileprivate(set) var clock: Timer?
     fileprivate var started = false
     private var seen: NSObjectProtocol?
@@ -146,8 +161,13 @@ final class StageView: NSView {
     // Drawing
 
     private static func cg(_ h: UInt32) -> CGColor { CGColor(srgbRed: CGFloat(h >> 16 & 255) / 255, green: CGFloat(h >> 8 & 255) / 255, blue: CGFloat(h & 255) / 255, alpha: 1) }
-    private static let ink = cg(0x2C3440), shade = cg(0x2C3440).copy(alpha: 0.22)!, white = cg(0xFFFFFF)
-    private static let tiles = [0xFFD9E3, 0xFFF0BF, 0xD3F2D8, 0xD5E6FF, 0xE8DBFF].map { cg($0) }, dull = [cg(0xBFCBD8), cg(0xCCD6E0)]
+    private static let white = cg(0xFFFFFF)
+    private struct Look { let ink, shade: CGColor, tiles, dull: [CGColor] }
+    private static let day = Look(ink: cg(Art.ink), shade: cg(0x2C3440).copy(alpha: 0.22)!,
+                                  tiles: [0xFFD9E3, 0xFFF0BF, 0xD3F2D8, 0xD5E6FF, 0xE8DBFF].map { cg($0) }, dull: [cg(0xBFCBD8), cg(0xCCD6E0)])
+    private static let night = Look(ink: cg(Art.pale), shade: cg(0x000000).copy(alpha: 0.35)!,
+                                    tiles: [0x5A3244, 0x57492A, 0x2C4D38, 0x2C3F61, 0x46366A].map { cg($0) }, dull: [cg(0x29323E), cg(0x313B49)])
+    private var look: Look { dark ? Self.night : Self.day }
 
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
@@ -157,12 +177,12 @@ final class StageView: NSView {
         // Checkered floor; while dancing the tiles take turns glowing, changing once a second.
         let lit = mode == .dance, beat = lit && moving ? Int(max(0, now.timeIntervalSince(began))) : 0
         for r in 0..<2 { for k in 0..<Int((wide / 32).rounded(.up)) {
-            c.setFillColor(lit && (k + r + beat) % 2 == 0 ? Self.tiles[(k * 3 + r + beat) % 5] : Self.dull[(k + r) % 2])
+            c.setFillColor(lit && (k + r + beat) % 2 == 0 ? look.tiles[(k * 3 + r + beat) % 5] : look.dull[(k + r) % 2])
             c.fill(CGRect(x: CGFloat(k) * 32, y: h - 24 + CGFloat(r) * 12, width: 32, height: 12))
         } }
-        c.setFillColor(Self.ink); c.fill(CGRect(x: 0, y: h - 26, width: wide, height: 2))
+        c.setFillColor(look.ink); c.fill(CGRect(x: 0, y: h - 26, width: wide, height: 2))
         let ground = h - 10
-        c.setFillColor(Self.shade)
+        c.setFillColor(look.shade)
         for a in f.actors { let w = max(12, 38 - a.y * 0.25); c.fill(CGRect(x: ((a.x - w / 2) / 2).rounded() * 2, y: ground - 2, width: w, height: 4)) }
         for a in f.actors { draw(a, c, ground) }
         for p in f.props { draw(p, c, ground) }
@@ -173,7 +193,7 @@ final class StageView: NSView {
         c.translateBy(x: (a.x / 2).rounded() * 2, y: ground - (a.y / 2).rounded() * 2)
         c.scaleBy(x: a.sx, y: a.sy)
         c.translateBy(x: 0, y: -30); c.rotate(by: a.rot); c.translateBy(x: 0, y: 30)
-        c.setFillColor(Self.ink)
+        c.setFillColor(look.ink)
         func px(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { c.fill(CGRect(x: x * p, y: y * p, width: w * p, height: h * p)) }
         if a.step == 3 { px(-5, -1, 3, 1); px(2, -1, 3, 1) } else {
             let l: CGFloat = a.step == 1 ? 1 : 0, r: CGFloat = a.step == 2 ? 1 : 0
@@ -183,7 +203,7 @@ final class StageView: NSView {
         let top = -legs - CGFloat(b.foot)
         c.saveGState()
         c.translateBy(x: 0, y: (top + 18) * p); c.scaleBy(x: a.flip ? -1 : 1, y: -1)
-        c.draw(Art.image(a.kind, a.mood, shades: a.shades), in: CGRect(x: -9 * p, y: 0, width: 18 * p, height: 18 * p))
+        c.draw(Art.image(a.kind, a.mood, glasses: a.shades ? (shades ? .gold : .classic) : shades ? .dark : .none, dark: dark), in: CGRect(x: -9 * p, y: 0, width: 18 * p, height: 18 * p))
         c.restoreGState()
         let l = CGFloat(a.flip ? 18 - b.right : b.left) - 9, r = CGFloat(a.flip ? 18 - b.left : b.right) - 9, y = top + 11
         for (x, d, v) in [(l, CGFloat(-1), a.armL), (r, CGFloat(1), a.armR)] {
@@ -198,14 +218,16 @@ final class StageView: NSView {
         .zed: (["rrrr", "..r.", ".r..", "rrrr"], cg(0x4F6FB5)),
         .ball: (["..rrr..", ".rwwrr.", "rrwrrrr", "wwrrrww", "rrrrrrr", ".rrrrr.", "..rrr.."], cg(0x30BAF3)),
     ]
+    private static let nightLooks: [Prop.Look: CGColor] = [.note: cg(0xB08AF0), .zed: cg(0x8FAEF0)]   // too dim on dark otherwise
     private func draw(_ p: Prop, _ c: CGContext, _ ground: CGFloat) {
         guard let (rows, col) = Self.looks[p.look] else { return }
+        let paint = dark ? Self.nightLooks[p.look] ?? col : col
         c.saveGState(); defer { c.restoreGState() }
         c.setAlpha(p.alpha)
         let u: CGFloat = p.look == .ball ? 4 : p.look == .zed ? 2 : 3
         let x0 = ((p.x - CGFloat(rows[0].count) * u / 2) / 2).rounded() * 2, y0 = ground - (p.y / 2).rounded() * 2 - CGFloat(rows.count) * u / 2
         for (y, r) in rows.enumerated() { for (x, ch) in r.enumerated() where ch != "." {
-            c.setFillColor(ch == "w" ? Self.white : col); c.fill(CGRect(x: x0 + CGFloat(x) * u, y: y0 + CGFloat(y) * u, width: u, height: u))
+            c.setFillColor(ch == "w" ? Self.white : paint); c.fill(CGRect(x: x0 + CGFloat(x) * u, y: y0 + CGFloat(y) * u, width: u, height: u))
         } }
     }
 }

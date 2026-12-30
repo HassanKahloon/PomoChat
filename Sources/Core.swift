@@ -70,6 +70,8 @@ struct Settings: Codable, Equatable {
     var sound = true
     var autoBreak = false
     var dance = true
+    var dark = false
+    var shades = true   // sunglasses, worn only in dark mode
     var rooms = Settings.makeRooms(["Work", "Study", "Projects", "Life stuff"])
 
     static func makeRooms(_ names: [String]) -> [Room] {
@@ -83,6 +85,7 @@ struct Settings: Codable, Equatable {
         func get<T: Decodable>(_ k: CodingKeys, _ v: inout T) { if let x = try? c.decode(T.self, forKey: k) { v = x } }
         get(.name, &name); get(.color, &color); get(.focusMin, &focusMin); get(.shortMin, &shortMin); get(.longMin, &longMin)
         get(.rounds, &rounds); get(.goalMin, &goalMin); get(.sound, &sound); get(.autoBreak, &autoBreak); get(.dance, &dance)
+        get(.dark, &dark); get(.shades, &shades)
         // A hand-edited or damaged number shouldn't break the timer or the screens.
         if !(0..<16).contains(color) { color = 10 }
         focusMin = min(1440, max(1, focusMin)); shortMin = min(1440, max(1, shortMin)); longMin = min(1440, max(1, longMin))

@@ -10,7 +10,7 @@ def write(name, sessions, settings, timer=None, **k):
     os.makedirs(f"{out}/{name}", exist_ok=True)
     t = dict(phase="idle", mode="pomo", room=0, target=1500, accumulated=0, round=0); t.update(timer or {})
     json.dump(dict(version=3, sessions=sorted(sessions, key=lambda s: s["start"] + s["seconds"]), settings=dict(sound=False, **settings), timer=t, draftNote="", **k), open(f"{out}/{name}/log.json", "w"))
-write("normal", [ses((d + k) % 4, day - 86400 * d + 3600 * (9 + 2 * k), 25 + 10 * k + 5 * d, "Essay draft") for d in range(1, 9) for k in range(3)],
+for name in ("normal", "dark"): write(name, [ses((d + k) % 4, day - 86400 * d + 3600 * (9 + 2 * k), 25 + 10 * k + 5 * d, "Essay draft") for d in range(1, 9) for k in range(3)],
       dict(rooms=[room(i, n) for i, n in enumerate(["Work", "Study", "Projects", "Life stuff", "Guitar"])]),
       shop=[dict(id=u(), name="Boba", price=4, once=False), dict(id=u(), name="New game", price=60, once=True)], purchases=[])
 W = "W" * 16

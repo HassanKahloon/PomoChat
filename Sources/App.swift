@@ -18,7 +18,7 @@ import CoreText
     var body: some Scene {
         Window("PomoChat", id: "main") {
             Shell().environmentObject(con).environmentObject(store).environmentObject(con.clock).environmentObject(con.pad).environmentObject(store.draft)
-                .preferredColorScheme(.light).frame(minWidth: 500, minHeight: 500)
+                .frame(minWidth: 500, minHeight: 500)
         }
         .windowStyle(.hiddenTitleBar).windowResizability(.contentMinSize).defaultSize(width: 640, height: 754)
         .commands {
@@ -83,7 +83,7 @@ struct Shell: View {
                     NavBar()
                     HStack(spacing: 0) {
                         TopScreen(size: CGSize(width: left, height: max(1, h - bar)))
-                        Pal.ink.frame(width: 6)
+                        Pal.bar.frame(width: 6)
                         BottomScreen()
                     }
                 }
@@ -99,6 +99,8 @@ struct Shell: View {
         }
         .font(.pixel())
         .background { Pal.accent(con.themeColor).gesture(WindowDragGesture()).ignoresSafeArea() }
+        .environment(\.shades, store.settings.dark && store.settings.shades)
+        .preferredColorScheme(store.settings.dark ? .dark : .light)
     }
 }
 
@@ -108,7 +110,7 @@ struct NavBar: View {
     @EnvironmentObject var store: Store
     var body: some View {
         ViewThatFits(in: .horizontal) { bar("Log past work", 10); bar("Log past work", 6); bar("Log", 6); bar("Log", 3) }
-            .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 46).background(Pal.ink)
+            .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 46).background(Pal.bar)
     }
     func bar(_ log: String, _ pad: CGFloat) -> some View {
         HStack(spacing: pad < 6 ? 3 : 6) {
@@ -123,7 +125,7 @@ struct NavBar: View {
         }
     }
     func item(_ s: String, _ pad: CGFloat, on: Bool, _ go: @escaping () -> Void) -> some View {
-        Button(s, action: go).buttonStyle(TouchButton(fill: on ? Color(0xFFDC5E) : Pal.paper, height: 30, pad: pad)).fixedSize().accessibilityAddTraits(on ? .isSelected : [])
+        Button(s, action: go).buttonStyle(TouchButton(fill: on ? Pal.gold : Pal.paper, text: on ? Pal.onLight : Pal.ink, height: 30, pad: pad)).fixedSize().accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 struct CoinChip: View {

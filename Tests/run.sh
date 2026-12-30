@@ -25,6 +25,7 @@ POMOCHAT_DATA="$W/live" UITEST=live NAME=Live go "$B"; wait $pids[3] || bad=1   
 POMOCHAT_DATA="$W/normal" UITEST=1 NAME=normal SHOTS="$OUT" SIZES=500x500,640x754,900x700,1100x640 go "$B"
 POMOCHAT_DATA="$W/extreme" UITEST=1 NAME=extreme SHOTS="$OUT" SIZES=500x500,640x754,1040x600 go "$B"
 POMOCHAT_DATA="$W/empty" UITEST=1 NAME=empty SHOTS="$OUT" SIZES=640x754,520x1000,1500x900 go "$B"
-for p in $pids[1] $pids[2] $pids[4] $pids[5] $pids[6] $stress; do wait $p || { r=$?; bad=1; (( r > 128 )) && echo "FAIL a test program crashed (code $r)"; }; done
+POMOCHAT_DATA="$W/dark" UITEST=1 NAME=dark SHOTS="$OUT" SIZES=500x500,640x754,900x700,1100x640 go "$B"   # starts light, then switches
+for p in $pids[1] $pids[2] $pids[4] $pids[5] $pids[6] $pids[7] $stress; do wait $p || { r=$?; bad=1; (( r > 128 )) && echo "FAIL a test program crashed (code $r)"; }; done
 (( bad )) && echo "Something failed." || echo "All tests passed."
 exit $bad
