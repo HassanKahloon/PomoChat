@@ -49,7 +49,9 @@ import ApplicationServices
             try? await Task.sleep(for: .seconds(1))
             guard let w = win else { print("FAIL no window"); exit(1) }
             con.store.settings.sound = false
-            if env["UITEST"] == "live" { await live(con, w) } else if env["UITEST"] == "clicks" { await clicks(con, w) } else { await layout(con, w, env) }
+            if env["UITEST"] == "live" { await live(con, w) } else if env["UITEST"] == "clicks" { await clicks(con, w) }
+            else if env["UITEST"] == "stats" { await stats(con, w) } else if env["UITEST"] == "menus" { await menus(con, w) }
+            else if env["UITEST"] == "typing" { await typing(con, w) } else if env["UITEST"] == "damaged" { await damaged(con, env["POMOCHAT_DATA"] ?? "") } else { await layout(con, w, env) }
             print("\(env["NAME"] ?? "") \(n - fails)/\(n) passed"); exit(fails == 0 ? 0 : 1)
         }
     }
