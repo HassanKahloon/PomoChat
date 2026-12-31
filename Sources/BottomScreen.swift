@@ -346,7 +346,7 @@ struct TimerFace: View {
         switch t.phase {
         case .rest: return t.running ? "On a\nbreak" : "Paused"
         case .breakReady: return "Break\ntime!"
-        case .focus where !t.running: return "Paused"
+        case .focus where !t.running: return "Paused" + (t.pausedFor(Date()).map { "\n" + Fmt.clock(Int($0)) } ?? "")
         case .focus where t.mode == .stopwatch: return "Working"
         case .idle where t.mode == .stopwatch: return "Count\nup"
         default: return "Round\n\(store.currentRound) of \(max(1, store.settings.rounds))"

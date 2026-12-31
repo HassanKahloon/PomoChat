@@ -119,7 +119,9 @@ struct WorkForm {
         let t = store.timer
         guard t.running else {
             if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
-            return   // nothing is moving, so no wake-ups at all
+            // Only a stopwatch's pause time still moves, and only matters while someone can see it.
+            if visible, awake, let p = t.pausedFor(Date()) { wake(in: 1 - p.truncatingRemainder(dividingBy: 1), tolerance: 0.04) }
+            return
         }
         if activity == nil { activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Timer running") }
         let e = t.elapsed(Date())
@@ -127,8 +129,11 @@ struct WorkForm {
         if awake { let unit = coarse ? 60.0 : 1; wait = unit - e.truncatingRemainder(dividingBy: unit) }
         if !t.countsUp { wait = min(wait, t.target - e) }
         if t.phase == .focus { wait = min(wait, Double(store.toNextCoin)) }
+        wake(in: wait, tolerance: coarse || !awake ? 0.5 : 0.04)
+    }
+    private func wake(in wait: Double, tolerance: Double) {
         let h = Timer(timeInterval: max(0.02, wait + 0.01), repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.beat() } }
-        h.tolerance = coarse || !awake ? 0.5 : 0.04
+        h.tolerance = tolerance
         RunLoop.main.add(h, forMode: .common); heartbeat = h
     }
 

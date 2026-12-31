@@ -112,12 +112,18 @@ struct TimerState: Codable, Equatable {
     var accumulated = 0.0
     var round = 0
     var roundDay: Date? = nil
+    var pausedAt: Date? = nil   // optional, since older logs don't have it
 
     var running: Bool { resumedAt != nil }
     var active: Bool { phase == .focus || phase == .rest }
     var countsUp: Bool { phase == .focus && mode == .stopwatch }
     func elapsed(_ now: Date) -> Double {
         accumulated + (resumedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+    }
+    /// How long a stopwatch has been sitting paused, this time around.
+    func pausedFor(_ now: Date) -> Double? {
+        guard countsUp, !running, let p = pausedAt else { return nil }
+        return max(0, now.timeIntervalSince(p))
     }
     func plannedEnd() -> Date? {
         guard active, !countsUp, let r = resumedAt else { return nil }
@@ -459,20 +465,22 @@ enum Fmt {
         if !(timer.roundDay.map { cal.isDate($0, inSameDayAs: t) } ?? false) { timer.round = 0; timer.roundDay = t }
         timer.phase = .focus; timer.room = room
         timer.target = Double(settings.focusMin * 60)
-        timer.startedAt = t; timer.resumedAt = t; timer.accumulated = 0
+        timer.startedAt = t; timer.resumedAt = t; timer.pausedAt = nil; timer.accumulated = 0
         save(); onEvent(.started)
     }
     func pause() {
         guard timer.active, timer.running else { return }
-        timer.accumulated = timer.elapsed(now()); timer.resumedAt = nil
+        let t = now()
+        timer.accumulated = timer.elapsed(t); timer.resumedAt = nil; timer.pausedAt = t
         save(); onEvent(.paused)
     }
     func resume() {
         guard timer.active, !timer.running else { return }
-        timer.resumedAt = now(); save(); onEvent(.resumed)
+        timer.resumedAt = now(); timer.pausedAt = nil; save(); onEvent(.resumed)
     }
     /// The Mac's clock was changed by hand: keep the time worked so far, not the jump.
     func clockMoved(by s: Double) {
+        if timer.active, let p = timer.pausedAt { timer.pausedAt = p + s; save(); return }
         guard timer.resumedAt != nil else { return }
         timer.resumedAt! += s; timer.startedAt = timer.startedAt.map { $0 + s }; save()
     }
@@ -526,7 +534,7 @@ enum Fmt {
         put(s)
     }
     private func reset() {
-        timer.phase = .idle; timer.startedAt = nil; timer.resumedAt = nil; timer.accumulated = 0
+        timer.phase = .idle; timer.startedAt = nil; timer.resumedAt = nil; timer.pausedAt = nil; timer.accumulated = 0
         save()
     }
 }
